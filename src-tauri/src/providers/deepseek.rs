@@ -16,7 +16,7 @@ async fn fetch() -> Result<Snapshot, String> {
         return Ok(Snapshot::no_credentials(
             ID,
             NAME,
-            "Paste a DeepSeek API key in Settings (gear icon).",
+            "Paste a DeepSeek API key in Settings.",
         ));
     };
 
@@ -27,7 +27,7 @@ async fn fetch() -> Result<Snapshot, String> {
         .await
         .map_err(|e| format!("balance request: {e}"))?;
     if resp.status().as_u16() == 401 {
-        return Err("key was rejected — paste a fresh key in Settings (gear icon)".into());
+        return Err("key was rejected — paste a fresh key in Settings".into());
     }
     if !resp.status().is_success() {
         return Err(format!("balance endpoint: HTTP {}", resp.status()));

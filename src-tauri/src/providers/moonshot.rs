@@ -51,7 +51,7 @@ async fn fetch() -> Result<Snapshot, String> {
         return Ok(Snapshot::no_credentials(
             ID,
             NAME,
-            "Paste a Kimi API key in Settings (gear icon).",
+            "Paste a Kimi API key in Settings.",
         ));
     }
     let rows = fetch_balance(false).await?;
@@ -79,7 +79,7 @@ async fn fetch_balance(api_label: bool) -> Result<Vec<Metric>, String> {
             }
         };
         if resp.status().as_u16() == 401 {
-            last_err = "key was rejected — paste a fresh key in Settings (gear icon)".into();
+            last_err = "key was rejected — paste a fresh key in Settings".into();
             continue; // a .ai key 401s on .cn and vice versa — try the other
         }
         if !resp.status().is_success() {

@@ -912,6 +912,13 @@ fn fail_state() -> &'static Mutex<HashMap<String, FailState>> {
     STATE.get_or_init(Default::default)
 }
 
+/// One usage pass at a time. The hidden-window poller and the popover
+/// can both ask; overlapping passes would hit the same usage APIs twice.
+fn fetch_gate() -> &'static tokio::sync::Mutex<()> {
+    static GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct CachedSnap {
     at: i64,
@@ -1501,8 +1508,8 @@ where
         let err = snap.error.clone().unwrap_or_default();
         let rate_limited = err.contains("429");
         // A vendor-stated Retry-After wins over our fixed backoff — bench
-        // for exactly that long (capped at an hour) instead of knocking on
-        // a door the server said stays shut.
+        // for exactly that long (capped at six hours) instead of knocking
+        // on a door the server said stays shut. Retrying early extends it.
         let retry_after_ms = err
             .split("retry_after_s=")
             .nth(1)
@@ -1513,7 +1520,7 @@ where
                     .parse::<i64>()
                     .ok()
             })
-            .map(|s| (s * 1000).min(3_600_000));
+            .map(|s| (s * 1000).min(6 * 3_600_000));
         let bench_ms = retry_after_ms.unwrap_or(if rate_limited { 300_000 } else { 60_000 });
         map.insert(
             id.to_string(),
@@ -1631,6 +1638,7 @@ async fn fetch_usage(
     app: tauri::AppHandle,
     disabled: Option<Vec<String>>,
 ) -> Vec<providers::Snapshot> {
+    let _fetch_hold = fetch_gate().lock().await;
     let cfg = config_with_defaults(load_config());
     let disabled = disabled.unwrap_or_else(|| {
         cfg.get("disabled")
@@ -3159,11 +3167,10 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 async fn live_update_check(app: &tauri::AppHandle) -> Result<Option<String>, String> {
-    Ok(build_updater(app)?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|u| u.version))
+    // This install is pinned. Official updates restore OAuth refresh, which
+    // rotates the refresh tokens Codex, Claude, and Cursor are already using.
+    let _ = app;
+    Ok(None)
 }
 
 /// Update check for the footer. Launch and every popover open hit the
@@ -3492,6 +3499,22 @@ pub fn run() {
             }
 
             httpapi::start();
+
+            // The popover webview is put in low-memory mode while hidden,
+            // which suspends its refresh timer. Poll from here so quotas
+            // stay current after login and while the window stays closed.
+            let poll_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let minutes = config_with_defaults(load_config())
+                        .get("refreshMinutes")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1)
+                        .clamp(1, 120);
+                    let _ = fetch_usage(poll_handle.clone(), None).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)).await;
+                }
+            });
 
             let saved_shortcut = load_config()
                 .get("shortcut")

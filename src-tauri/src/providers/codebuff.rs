@@ -44,7 +44,7 @@ async fn fetch() -> Result<Snapshot, String> {
         return Ok(Snapshot::no_credentials(
             ID,
             NAME,
-            "Sign in with `codebuff login` or paste an API key in Settings (gear icon).",
+            "Sign in with `codebuff login` or paste an API key in Settings.",
         ));
     };
 

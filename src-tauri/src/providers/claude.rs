@@ -10,7 +10,13 @@ const NAME: &str = "Claude";
 // Anthropic gates cedar_ember (banked resets) eligibility by User-Agent:
 // without the CLI's UA the usage endpoint answers eligible:false
 // "surface"; with it the same token reports real grants.
-const CLAUDE_CLI_UA: &str = "claude-cli/2.1.280 (external, cli)";
+const CLAUDE_CLI_UA: &str = "claude-cli/2.1.281 (external, cli)";
+// Claude Code 2.1 asks for windows only. The spend rollup (no skip_spend)
+// is a separate, much tighter limit; polling it keeps the token in a 429
+// that also rejects the lighter query.
+const USAGE_URL: &str =
+    "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
+const USAGE_MIN_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const MAX_CRED_BYTES: u64 = 64 * 1024;
 
 fn default_dir() -> PathBuf {
@@ -199,37 +205,10 @@ async fn fetch(dir: &std::path::Path, id: &str, name: &str) -> Result<Snapshot, 
 
     let (access, plan) = oauth_access(dir).await?;
 
-    let resp = http()
-        // ?cedar_ember=1 asks for the banked limit-reset block alongside
-        // the windows — the program's internal name. The CLI's User-Agent
-        // is required too: Anthropic gates cedar_ember eligibility on it
-        // (without it, every token answers eligible:false "surface").
-        .get("https://api.anthropic.com/api/oauth/usage?cedar_ember=1")
-        .bearer_auth(&access)
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .header("User-Agent", CLAUDE_CLI_UA)
-        .send()
-        .await
-        .map_err(|e| format!("usage request: {e}"))?;
-    if !resp.status().is_success() {
-        // Anthropic's 429s state how long the cooldown runs (a plan change
-        // can trigger a ~25-minute one); carry it so the fetch guard can
-        // bench for exactly that long instead of knocking every 5 minutes.
-        if resp.status().as_u16() == 429 {
-            if let Some(secs) = resp
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok())
-            {
-                return Err(format!(
-                    "usage endpoint: HTTP 429 (retry_after_s={secs})"
-                ));
-            }
-        }
-        return Err(format!("usage endpoint: HTTP {}", resp.status()));
-    }
-    let usage: Value = resp.json().await.map_err(|e| format!("usage parse: {e}"))?;
+    let usage = match usage_document(&access).await? {
+        Some(doc) => doc,
+        None => return Err("usage endpoint returned an empty body".into()),
+    };
 
     const HOUR: i64 = 3_600_000;
     const DAY: i64 = 86_400_000;
@@ -259,6 +238,8 @@ async fn fetch(dir: &std::path::Path, id: &str, name: &str) -> Result<Snapshot, 
             "Sonnet"
         } else if lower.contains("haiku") {
             "Haiku"
+        } else if lower.contains("fable") {
+            "Fable"
         } else {
             "Model"
         };
@@ -312,6 +293,95 @@ async fn fetch(dir: &std::path::Path, id: &str, name: &str) -> Result<Snapshot, 
     Ok(Snapshot::ok(id, name, plan, metrics))
 }
 
+/// Last usage document and the vendor cooldown. Kept beside Pane's config
+/// so a restart does not call the usage endpoint again while Anthropic
+/// still says no. The file never contains a token.
+fn usage_guard_path() -> PathBuf {
+    super::config_dir().join("claude_usage_guard.json")
+}
+
+fn read_usage_guard() -> (i64, i64, Option<Value>) {
+    let Ok(raw) = std::fs::read_to_string(usage_guard_path()) else {
+        return (0, 0, None);
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
+        return (0, 0, None);
+    };
+    let not_before = doc.get("not_before_ms").and_then(Value::as_i64).unwrap_or(0);
+    let cached_at = doc.get("cached_at_ms").and_then(Value::as_i64).unwrap_or(0);
+    let usage = doc.get("usage").cloned().filter(|v| v.is_object());
+    (not_before, cached_at, usage)
+}
+
+fn write_usage_guard(not_before_ms: i64, cached_at_ms: i64, usage: Option<&Value>) {
+    let doc = json!({
+        "not_before_ms": not_before_ms,
+        "cached_at_ms": cached_at_ms,
+        "usage": usage,
+    });
+    let path = usage_guard_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(body) = serde_json::to_string(&doc) {
+        let _ = std::fs::write(path, body);
+    }
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// Network usage read, or the last one if it is still fresh or the vendor
+/// cooldown has not elapsed. `Err` is a real failure. `Ok(None)` is an
+/// empty success body.
+async fn usage_document(access: &str) -> Result<Option<Value>, String> {
+    let now = now_ms();
+    let (not_before, cached_at, cached) = read_usage_guard();
+    if let Some(doc) = cached.clone() {
+        if now.saturating_sub(cached_at) < USAGE_MIN_INTERVAL_MS || now < not_before {
+            return Ok(Some(doc));
+        }
+    }
+    if now < not_before {
+        let secs = ((not_before - now) / 1000).max(1);
+        return Err(format!("usage endpoint: HTTP 429 (retry_after_s={secs})"));
+    }
+
+    let resp = http()
+        // cedar_ember asks for the banked limit-reset block. skip_spend
+        // is how Claude Code 2.1 requests the same windows without the
+        // spend rollup that Anthropic rate-limits separately. The CLI
+        // User-Agent is required: without it cedar_ember is ineligible.
+        .get(USAGE_URL)
+        .bearer_auth(access)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header("Content-Type", "application/json")
+        .header("User-Agent", CLAUDE_CLI_UA)
+        .send()
+        .await
+        .map_err(|e| format!("usage request: {e}"))?;
+    if !resp.status().is_success() {
+        if resp.status().as_u16() == 429 {
+            let secs = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(300);
+            write_usage_guard(now.saturating_add((secs as i64).saturating_mul(1000)), cached_at, cached.as_ref());
+            if let Some(doc) = cached {
+                return Ok(Some(doc));
+            }
+            return Err(format!("usage endpoint: HTTP 429 (retry_after_s={secs})"));
+        }
+        return Err(format!("usage endpoint: HTTP {}", resp.status()));
+    }
+    let usage: Value = resp.json().await.map_err(|e| format!("usage parse: {e}"))?;
+    write_usage_guard(0, now, Some(&usage));
+    Ok(Some(usage))
+}
+
 /// Read the OAuth pair in dir's `.credentials.json`, refreshing it when
 /// stale — the exact flow fetch() ran, shared with redeem_credit.
 /// Refresh rotates the CLI's tokens, so the new pair is staged and
@@ -338,87 +408,186 @@ async fn oauth_access(dir: &std::path::Path) -> Result<(String, Option<String>),
         .unwrap_or_default()
         .to_string();
     let expires_at = oauth.get("expiresAt").and_then(Value::as_i64).unwrap_or(0);
-    let plan = oauth
+    let mut plan = oauth
         .get("subscriptionType")
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    // Tokens go stale; swap the refresh token for a fresh access token when needed.
-    let now_ms = Utc::now().timestamp_millis();
-    if access.is_empty() || expires_at <= now_ms + 60_000 {
-        if refresh.is_empty() {
-            return Err("token expired and no refresh token present — run `claude` and log in again".into());
+    // Read-only. Never POST /v1/oauth/token and never rewrite credentials.
+    let _ = (refresh, expires_at, &path, &mut doc, &raw);
+    // The Claude Code setup token in settings.json is a different credential
+    // from the desktop Max login. Polling it is what stuck this card on 429.
+    // Prefer the desktop app's current access token and never its refresh token.
+    match desktop_session_access() {
+        DesktopToken::Ready(token, desktop_plan) => {
+            if let Some(p) = desktop_plan {
+                plan = Some(p);
+            }
+            return Ok((token, plan));
         }
-        // Refresh rotates the CLI's refresh token. Stage the write-back
-        // BEFORE the token call: if the refreshed pair can't replace the
-        // live file, the rotation would sign the CLI out from under the
-        // user. Only a token whose expiry is still in the future may skip
-        // the refresh; an expired one would just earn a vendor rejection.
-        let staged = stage_credentials_tmp(&path);
-        if staged.is_none() && (access.is_empty() || expires_at <= now_ms) {
+        DesktopToken::Expired => {
             return Err(
-                "Claude credentials cannot be updated safely — run `claude` in a terminal".into(),
+                "Claude desktop access token has expired. Open Claude so it can refresh; Pane will not call the token endpoint."
+                    .into(),
             );
         }
-        if let Some(staged) = staged {
-            let resp = http()
-                .post("https://platform.claude.com/v1/oauth/token")
-                .json(&json!({
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh,
-                    "client_id": CLIENT_ID,
-                }))
-                .send()
-                .await
-                .map_err(|e| format!("token refresh: {e}"))?;
-            if !resp.status().is_success() {
-                let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
-                // A rejected refresh token isn't transient: another app (Claude
-                // Code itself, or a second machine) rotated it and this copy is
-                // dead. Only a fresh CLI sign-in mints a working pair — say so
-                // instead of leaving a bare HTTP code on the card.
-                if body.contains("invalid_grant") {
-                    return Err(
-                        "Claude sign-in was rotated by another app — run `claude` in a terminal once and Pane recovers automatically"
-                            .into(),
-                    );
+        DesktopToken::Missing => {}
+    }
+    if access.is_empty() {
+        access = setup_token(dir).unwrap_or_default();
+    }
+    if access.is_empty() {
+        if let Some(home) = dirs::home_dir() {
+            let alt = home.join(".claude-anthropic");
+            if alt != dir {
+                access = setup_token(&alt).unwrap_or_default();
+                if plan.is_none() {
+                    plan = subscription_type(&alt);
                 }
-                return Err(format!("token refresh failed: HTTP {status}"));
-            }
-            let tok: Value = resp.json().await.map_err(|e| format!("token refresh parse: {e}"))?;
-            let new_access = tok
-                .get("access_token")
-                .and_then(Value::as_str)
-                .ok_or("refresh response missing access_token")?
-                .to_string();
-            let new_refresh = tok
-                .get("refresh_token")
-                .and_then(Value::as_str)
-                .unwrap_or(&refresh)
-                .to_string();
-            let expires_in = tok.get("expires_in").and_then(Value::as_i64).unwrap_or(3600);
-
-            access = new_access.clone();
-
-            // Refresh tokens rotate on use — write the new pair back so Claude Code
-            // itself stays logged in.
-            if let Some(entry) = doc.get_mut("claudeAiOauth").filter(|v| v.is_object()) {
-                entry["accessToken"] = Value::from(new_access);
-                entry["refreshToken"] = Value::from(new_refresh);
-                entry["expiresAt"] = Value::from(now_ms + expires_in * 1000);
-                backup_credentials(&path);
-                // The tmp was created fresh and owner-locked at staging.
-                staged
-                    .write(&serde_json::to_string_pretty(&doc).unwrap_or(raw))
-                    .map_err(|e| format!("write refreshed credentials: {e}"))?;
-                staged
-                    .commit(&path)
-                    .map_err(|e| format!("write refreshed credentials: {e}"))?;
             }
         }
     }
+    if access.is_empty() {
+        return Err(
+            "Claude access token is missing. Pane will not refresh or rewrite Claude credentials."
+                .into(),
+        );
+    }
     Ok((access, plan))
+}
+
+enum DesktopToken {
+    Ready(String, Option<String>),
+    Expired,
+    Missing,
+}
+
+/// Access token already decrypted by Claude Desktop into its local cache.
+/// The cache is Chromium "v10" (DPAPI key + AES-GCM). Only a non-expired
+/// access token is returned. The refresh token in the same entry is never read.
+fn desktop_session_access() -> DesktopToken {
+    let Some(base) = dirs::config_dir() else {
+        return DesktopToken::Missing;
+    };
+    let claude_dir = base.join("Claude");
+    let Some(key) = desktop_crypt_key(&claude_dir) else {
+        return DesktopToken::Missing;
+    };
+    let Ok(raw) = super::read_small_text(&claude_dir.join("config.json"), 256 * 1024, "claude desktop config") else {
+        return DesktopToken::Missing;
+    };
+    let Ok(cfg) = serde_json::from_str::<Value>(&raw) else {
+        return DesktopToken::Missing;
+    };
+    let Some(cache) = cfg
+        .get("oauth:tokenCacheV2")
+        .and_then(Value::as_str)
+        .and_then(|blob| decrypt_v10(&key, blob))
+        .and_then(|plain| serde_json::from_slice::<Value>(&plain).ok())
+    else {
+        return DesktopToken::Missing;
+    };
+    pick_desktop_access(&cache)
+}
+
+fn desktop_crypt_key(claude_dir: &Path) -> Option<Vec<u8>> {
+    let raw = super::read_small_text(&claude_dir.join("Local State"), 64 * 1024, "claude local state").ok()?;
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    let encoded = doc.pointer("/os_crypt/encrypted_key").and_then(Value::as_str)?;
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).ok()?;
+    let blob = bytes.strip_prefix(b"DPAPI")?;
+    dpapi_unprotect(blob)
+}
+
+fn decrypt_v10(key: &[u8], encoded: &str) -> Option<Vec<u8>> {
+    use aes_gcm::aead::Aead;
+    use aes_gcm::{Aes256Gcm, KeyInit};
+    let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).ok()?;
+    let (prefix, rest) = raw.split_at_checked(3)?;
+    if prefix != b"v10" {
+        return None;
+    }
+    let (nonce_bytes, ciphertext) = rest.split_at_checked(12)?;
+    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+    cipher.decrypt(aes_gcm::Nonce::from_slice(nonce_bytes), ciphertext).ok()
+}
+
+fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    unsafe {
+        let mut input = CRYPT_INTEGER_BLOB {
+            cbData: data.len() as u32,
+            pbData: data.as_ptr() as *mut u8,
+        };
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        CryptUnprotectData(&input, None, None, None, None, 0, &mut output).ok()?;
+        if output.pbData.is_null() || output.cbData == 0 {
+            return None;
+        }
+        let plain = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut core::ffi::c_void)));
+        Some(plain)
+    }
+}
+
+fn pick_desktop_access(cache: &Value) -> DesktopToken {
+    let Some(entries) = cache.as_object() else {
+        return DesktopToken::Missing;
+    };
+    let now = now_ms();
+    let mut best: Option<(i64, String, Option<String>)> = None;
+    let mut saw_claude_code = false;
+    for (key, entry) in entries {
+        if !key.contains("user:sessions:claude_code") {
+            continue;
+        }
+        saw_claude_code = true;
+        let Some(token) = entry.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        let exp = entry.get("expiresAt").and_then(Value::as_i64).unwrap_or(0);
+        if exp <= now.saturating_add(60_000) {
+            continue;
+        }
+        let plan = entry
+            .get("subscriptionType")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let replace = best.as_ref().map(|(best_exp, _, _)| exp < *best_exp).unwrap_or(true);
+        if replace {
+            best = Some((exp, token.to_string(), plan));
+        }
+    }
+    match best {
+        Some((_, token, plan)) => DesktopToken::Ready(token, plan),
+        None if saw_claude_code => DesktopToken::Expired,
+        None => DesktopToken::Missing,
+    }
+}
+
+/// Long-lived Claude Code setup token already stored by the CLI. Reading it
+/// does not rotate a refresh token.
+fn setup_token(dir: &std::path::Path) -> Option<String> {
+    let raw = super::read_small_text(&dir.join("settings.json"), MAX_CRED_BYTES, "settings").ok()?;
+    let doc: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    let token = doc
+        .pointer("/env/CLAUDE_CODE_OAUTH_TOKEN")
+        .and_then(Value::as_str)?
+        .trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
+fn subscription_type(dir: &std::path::Path) -> Option<String> {
+    let raw = super::read_small_text(&dir.join(".credentials.json"), MAX_CRED_BYTES, "credentials").ok()?;
+    let doc: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    doc.pointer("/claudeAiOauth/subscriptionType")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// `resets_at` arrives as ISO-8601 or epoch (seconds when < 1e10, else ms).

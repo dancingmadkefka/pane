@@ -140,7 +140,11 @@ fn jwt_claims(token: &str) -> Option<Value> {
 }
 
 pub async fn snapshot() -> Snapshot {
-    snapshot_at(default_home(), ID.to_string(), NAME.to_string()).await
+    let name = match dir_identity(&default_home()) {
+        Some((_, Some(email))) => format!("Codex — {email}"),
+        _ => NAME.to_string(),
+    };
+    snapshot_at(default_home(), ID.to_string(), name).await
 }
 
 /// Snapshot for one account's Codex home — the default card and every
@@ -208,64 +212,14 @@ async fn load_access(dir: &std::path::Path) -> Result<Access, String> {
     let exp = jwt_claims(&access)
         .and_then(|c| c.get("exp").and_then(Value::as_i64))
         .unwrap_or(0);
-    if access.is_empty() || exp <= Utc::now().timestamp() + 60 {
-        if refresh.is_empty() {
-            return Err("access token expired and no refresh token — run `codex login` again".into());
-        }
-        // Refresh rotates the CLI's refresh token. Stage the write-back
-        // BEFORE the token call: if the refreshed pair can't replace the
-        // live file, the rotation would sign the CLI out from under the
-        // user. Only a token whose expiry is still in the future may skip
-        // the refresh; an expired one would just earn a vendor rejection.
-        let staged = stage_credentials_tmp(&path);
-        if staged.is_none() && (access.is_empty() || exp <= Utc::now().timestamp()) {
-            return Err(
-                "Codex credentials cannot be updated safely — run `codex login` in a terminal".into(),
-            );
-        }
-        if let Some(staged) = staged {
-            let resp = http()
-                .post("https://auth.openai.com/oauth/token")
-                .json(&json!({
-                    "client_id": CLIENT_ID,
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh,
-                    "scope": "openid profile email",
-                }))
-                .send()
-                .await
-                .map_err(|e| format!("token refresh: {e}"))?;
-            if !resp.status().is_success() {
-                return Err(format!("token refresh failed: HTTP {}", resp.status()));
-            }
-            let tok: Value = resp.json().await.map_err(|e| format!("token refresh parse: {e}"))?;
-            let new_access = tok
-                .get("access_token")
-                .and_then(Value::as_str)
-                .ok_or("refresh response missing access_token")?
-                .to_string();
-
-            access = new_access.clone();
-
-            if let Some(t) = doc.get_mut("tokens").filter(|v| v.is_object()) {
-                t["access_token"] = Value::from(new_access);
-                if let Some(r) = tok.get("refresh_token").and_then(Value::as_str) {
-                    t["refresh_token"] = Value::from(r);
-                }
-                if let Some(i) = tok.get("id_token").and_then(Value::as_str) {
-                    t["id_token"] = Value::from(i);
-                }
-                doc["last_refresh"] = Value::from(Utc::now().to_rfc3339());
-                backup_credentials(&path);
-                // The tmp was created fresh and owner-locked at staging.
-                staged
-                    .write(&serde_json::to_string_pretty(&doc).unwrap_or(raw))
-                    .map_err(|e| format!("write refreshed auth.json: {e}"))?;
-                staged
-                    .commit(&path)
-                    .map_err(|e| format!("write refreshed auth.json: {e}"))?;
-            }
-        }
+    // Read-only. Calling auth.openai.com/oauth/token rotates the refresh
+    // token and signs out every Codex client that still holds the old one.
+    let _ = (refresh, &path, &mut doc, &raw);
+    if access.is_empty() || exp <= Utc::now().timestamp() {
+        return Err(
+            "Codex access token is missing or expired. Pane will not refresh it. Use Codex once so it refreshes its own login; Pane then reads the new access token."
+                .into(),
+        );
     }
 
     Ok(Access { token: access, account_id, plan })

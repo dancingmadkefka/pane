@@ -120,7 +120,7 @@ async fn fetch() -> Result<Snapshot, String> {
         return Ok(Snapshot::no_credentials(
             ID,
             NAME,
-            "Kimi Code sign-in not found. Run `kimi login` in a terminal, or paste your Kimi For Coding key in Settings (gear icon).",
+            "Kimi Code sign-in not found. Run `kimi login` in a terminal, or paste your Kimi For Coding key in Settings.",
         ));
     }
     // No Moonshot key, or Moonshot switched off → Session + Weekly only.
@@ -179,7 +179,7 @@ async fn load_usages(
     match fetch_usages(key).await {
         Ok(doc) => Ok((doc, None)),
         Err(UsagesError::Unauthorized) => Err(login_err.unwrap_or_else(|| {
-            "Kimi For Coding key was rejected — check it in Settings (gear icon)".into()
+            "Kimi For Coding key was rejected — check it in Settings".into()
         })),
         Err(UsagesError::Other(e)) => Err(login_err.unwrap_or(e)),
     }

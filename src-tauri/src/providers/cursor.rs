@@ -510,14 +510,14 @@ async fn fetch() -> Result<Snapshot, String> {
             };
         }
     };
+    // Read-only. A 401 must not call /oauth/token: Cursor rotates refresh
+    // tokens, and discarding the replacement would sign Cursor out.
+    let _ = &refresh;
     if usage.is_none() {
-        if let Some(fresh) = match &refresh {
-            Some(r) => refresh_access_token(r).await,
-            None => None,
-        } {
-            token = fresh;
-            usage = connect_post("GetCurrentPeriodUsage", &token).await?;
-        }
+        return Err(
+            "Cursor rejected the current access token. Pane will not refresh it. Open Cursor once so it refreshes its own session."
+                .into(),
+        );
     }
     let Some(usage) = usage else {
         return Err("Cursor session expired — open Cursor once to refresh it".into());

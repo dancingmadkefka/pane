@@ -150,7 +150,7 @@ const en: Dict = {
   "settings.resetAll": "Reset all settings",
   "settings.changelog": "What's new · Changelog",
   "settings.customizeHint":
-    "Providers, row order, and tray-strip stars live in Customize (☰ in the sidebar). Star up to 2 metrics per provider there to show them as tray icons.",
+    "Providers, row order, and tray-strip stars are under Providers in the top bar. Star up to 2 metrics per provider there to show them as tray icons.",
 
   "settings.resetTitle": "Reset all settings?",
   "settings.resetBody":

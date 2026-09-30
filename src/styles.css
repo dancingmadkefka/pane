@@ -146,75 +146,51 @@ body {
   height: 100vh;
 }
 
-/* ---------------------------------------------------------------- sidebar */
-/* Auto-hiding: a 4px sliver lives on the left edge; moving the cursor to
-   the edge slides the full sidebar out over the cards. */
+/* ---------------------------------------------------------------- top bar */
+/* Settings and provider switches stay on screen. The old left rail only
+   appeared on hover and sat on top of the switches at the bottom. */
 
-#side-zone {
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 10px;
-  /* Above Settings/Customize (50) and the footer (55) so Refresh stays
-     clickable while a panel is open or the status line is long. */
-  z-index: 65;
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(24, 24, 27, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 2;
 }
 
-#side-zone:hover,
-#side-zone:focus-within {
-  width: 42px;
+:root[data-theme="light"] .topbar {
+  background: rgba(255, 255, 255, 0.85);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
 }
 
-/* Liquid glass, same recipe as jazii.dev's floating dock. */
+.topbar-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.topbar #customize-btn,
+.topbar #settings-btn {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Card jump ticks. In the scroll column, not an overlay. */
 .sidebar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 42px;
+  flex: none;
+  width: 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* Bottom padding clears the glass footer (z 55, ~34px tall) that floats
-     over the sidebar's lower edge — otherwise ⚙ sits under it, unclickable. */
-  padding: 12px 0 42px;
-  background: rgba(24, 24, 27, 0.4);
-  backdrop-filter: blur(20px) saturate(1.4) brightness(1.02);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4) brightness(1.02);
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.4),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.12),
-    inset 1.5px 0 1.5px rgba(255, 255, 255, 0.1),
-    inset -1.5px 0 1.5px rgba(255, 255, 255, 0.1);
-  transform: translateX(calc(-100% + 4px));
-  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease;
+  padding: 8px 0 44px;
 }
 
-:root[data-theme="light"] .sidebar {
-  background: rgba(255, 255, 255, 0.55);
-  border-right: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: inset 0 1px 1.5px rgba(255, 255, 255, 0.6);
-}
-
-#side-zone:hover .sidebar,
-.sidebar:focus-within {
-  transform: none;
-  box-shadow:
-    8px 0 32px -8px rgba(0, 0, 0, 0.4),
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.4),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.12),
-    inset 1.5px 0 1.5px rgba(255, 255, 255, 0.1),
-    inset -1.5px 0 1.5px rgba(255, 255, 255, 0.1);
-}
-
-:root[data-theme="light"] #side-zone:hover .sidebar,
-:root[data-theme="light"] .sidebar:focus-within {
-  box-shadow:
-    8px 0 32px -8px rgba(0, 0, 0, 0.12),
-    inset 0 1px 1.5px rgba(255, 255, 255, 0.6),
-    inset 0 -0.5px 1px rgba(255, 255, 255, 0.2);
+.sidebar:has(#trail[hidden]) {
+  display: none;
 }
 
 .main-col {
@@ -730,12 +706,12 @@ select:focus-visible {
    heights; ticks near the cursor stretch and brighten (fisheye applied by
    JS via inline transform/background). Click a tick to jump. */
 #trail {
-  margin: auto 0;
+  margin: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 6px 0 6px 12px;
+  padding: 6px 0;
   align-self: stretch;
 }
 
@@ -1976,10 +1952,6 @@ body.drawer-open #drawer {
   background: #e4e4e7;
 }
 
-:root[data-theme="light"] #side-zone:hover .sidebar,
-:root[data-theme="light"] .sidebar:focus-within {
-  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.12);
-}
 
 :root[data-theme="light"] .skeleton-line {
   background: linear-gradient(90deg, var(--muted) 25%, #e9e9ec 50%, var(--muted) 75%);
@@ -2322,14 +2294,14 @@ body.party .trail-tick.active {
    applyLens() sets, so toggling needs no JS style cleanup. The win is real
    on iGPU laptops — the SDF lens runs 9 displacement passes per paint.
 --------------------------------------------------------------------------- */
-body.no-glass .sidebar,
+body.no-glass .topbar,
 body.no-glass .main-col footer,
 body.no-glass .glass-bar,
 body.no-glass .cust-dock {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-body.no-glass .sidebar,
+body.no-glass .topbar,
 body.no-glass .main-col footer,
 body.no-glass .glass-bar,
 body.no-glass .cust-dock {

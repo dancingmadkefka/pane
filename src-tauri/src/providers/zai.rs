@@ -41,7 +41,7 @@ async fn fetch(bases: &[&str]) -> Result<Snapshot, String> {
         return Ok(Snapshot::no_credentials(
             ID,
             NAME,
-            "Paste a Z.ai API key in Settings (gear icon).",
+            "Paste a Z.ai API key in Settings.",
         ));
     };
     fetch_with_key(bases, &key).await

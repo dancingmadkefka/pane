@@ -2428,7 +2428,7 @@ function initLiquidLens(): void {
   if (config.glassEffects === false || lensReady) return;
   lensReady = true;
   const surfaces: [string, string, HTMLElement | null][] = [
-    ["lens-side", "lens-map-side", document.querySelector(".sidebar")],
+    ["lens-side", "lens-map-side", document.querySelector(".topbar")],
     ["lens-footer", "lens-map-footer", document.querySelector(".main-col footer")],
   ];
   for (const [filterId, imgId, el] of surfaces) {

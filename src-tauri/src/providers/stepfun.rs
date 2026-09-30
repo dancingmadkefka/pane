@@ -198,7 +198,7 @@ async fn fetch() -> Result<Snapshot, String> {
         return Ok(Snapshot::no_credentials(
             ID,
             NAME,
-            "Paste a StepFun API key in Settings (gear icon).",
+            "Paste a StepFun API key in Settings.",
         ));
     };
 
@@ -242,7 +242,7 @@ async fn fetch() -> Result<Snapshot, String> {
             let plan_probe = try_urls(&PLAN_MODELS_URLS, &key).await?;
             if let Some((_, resp)) = plan_probe {
                 if !resp.status().is_success() {
-                    return Err("key was rejected — paste a fresh key in Settings (gear icon)".into());
+                    return Err("key was rejected — paste a fresh key in Settings".into());
                 }
                 // The probe only needs the status, but still bound the
                 // body — no unbounded reads anywhere on this card.
@@ -253,7 +253,7 @@ async fn fetch() -> Result<Snapshot, String> {
                 snap.warning = warning;
                 return Ok(snap);
             }
-            Err("key was rejected — paste a fresh key in Settings (gear icon)".into())
+            Err("key was rejected — paste a fresh key in Settings".into())
         }
     }
 }

@@ -22,7 +22,7 @@ async fn fetch() -> Result<Snapshot, String> {
                 return Ok(Snapshot::no_credentials(
                     ID,
                     NAME,
-                    "Paste an OpenRouter API key in Settings (gear icon).",
+                    "Paste an OpenRouter API key in Settings.",
                 ));
             }
         },
@@ -41,7 +41,7 @@ async fn fetch() -> Result<Snapshot, String> {
     let credits_resp = credits_resp.map_err(|e| format!("credits request: {e}"))?;
     if credits_resp.status().as_u16() == 401 {
         return Err(format!(
-            "{source} was rejected — paste a fresh key in Settings (gear icon)"
+            "{source} was rejected — paste a fresh key in Settings"
         ));
     }
     if !credits_resp.status().is_success() {
