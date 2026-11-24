@@ -94,7 +94,14 @@ pub fn discover_extra_accounts() -> Vec<CodexAccount> {
     let mut seen: Vec<String> = default_identity.map(|(a, _)| a).into_iter().collect();
 
     let mut out = Vec::new();
-    for dir in super::account_scan_roots() {
+    // Several clients can hold separate logins for one account. Prefer the
+    // most recently issued access token before deduplicating that account.
+    // Reading these files never refreshes or copies their credentials.
+    let mut roots = super::account_scan_roots();
+    roots.sort_by_cached_key(|dir| {
+        std::cmp::Reverse(read_auth(dir).as_ref().map(access_issued_at).unwrap_or(0))
+    });
+    for dir in roots {
         if dir == default {
             continue;
         }
@@ -122,6 +129,33 @@ pub fn discover_extra_accounts() -> Vec<CodexAccount> {
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// Access-token issue time orders independent logins for the same account.
+fn access_issued_at(doc: &Value) -> i64 {
+    doc.pointer("/tokens/access_token")
+        .and_then(Value::as_str)
+        .and_then(jwt_claims)
+        .and_then(|claims| claims.get("iat").and_then(Value::as_i64))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod account_selection_tests {
+    use super::*;
+
+    #[test]
+    fn newer_login_precedes_stale_duplicate() {
+        let credential = |iat| {
+            let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(serde_json::to_vec(&json!({"iat": iat})).unwrap());
+            json!({"tokens": {"access_token": format!("header.{payload}.signature")}})
+        };
+        let mut candidates = vec![credential(100), json!({}), credential(200)];
+        candidates.sort_by_key(|doc| std::cmp::Reverse(access_issued_at(doc)));
+        assert_eq!(candidates.iter().map(access_issued_at).collect::<Vec<_>>(), vec![200, 100, 0]);
+        assert_eq!(access_issued_at(&json!({"tokens":{"access_token":"invalid"}})), 0);
+    }
 }
 
 /// The default login's account identity, for the snapshot-cache stamp.
@@ -162,8 +196,8 @@ struct Access {
     plan: Option<String>,
 }
 
-/// Loads (and if needed refreshes + writes back) the Codex OAuth access
-/// token. Shared by the usage fetch and the reset-credit redeem command.
+/// Reads the Codex OAuth access token without refreshing or writing it.
+/// Shared by the usage fetch and the reset-credit redeem command.
 async fn load_access(dir: &std::path::Path) -> Result<Access, String> {
     let path = dir.join("auth.json");
     let raw = super::read_small_text(&path, MAX_CRED_BYTES, "auth.json")?;
