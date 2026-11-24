@@ -97,8 +97,8 @@ const en: Dict = {
   "settings.time24": "24-hour",
   "settings.appearance": "Appearance",
   "settings.appearSystem": "System",
-  "settings.appearLight": "Light",
-  "settings.appearDark": "Dark",
+  "settings.appearLight": "Lights up",
+  "settings.appearDark": "Dim",
   "settings.compact": "Compact layout",
   "settings.minimal": "Minimal view",
   "settings.minimalTip":
@@ -221,7 +221,7 @@ const en: Dict = {
   "card.tokensEst": "{cost} · {n} tokens · estimated",
   "card.tokensPlain": "{cost} · {n} tokens",
 
-  "pace.limitReached": "🔥 Limit reached",
+  "pace.limitReached": "Limit reached",
   "pace.limitReachedTitle": "Limit reached",
   "pace.limitAt": "Limit {when}",
   "pace.limitIn": "Limit in {time}",
@@ -633,7 +633,7 @@ const zh: Dict = {
   "card.tokensEst": "{cost} · {n} tokens · 估算",
   "card.tokensPlain": "{cost} · {n} tokens",
 
-  "pace.limitReached": "🔥 已达上限",
+  "pace.limitReached": "已达上限",
   "pace.limitReachedTitle": "已达上限",
   "pace.limitAt": "{when} 达上限",
   "pace.limitIn": "{time}后达上限",

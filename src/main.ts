@@ -1136,6 +1136,14 @@ function parseResetCredits(m: Metric): ResetCredit[] | null {
   }
 }
 
+/// "Codex — name@example.com": the account part keeps its own case, since
+/// the rack skin upper-cases card names.
+function providerNameHtml(name: string): string {
+  const i = name.indexOf(" — ");
+  if (i < 0) return escapeHtml(name);
+  return `${escapeHtml(name.slice(0, i))}<span class="acct">${escapeHtml(name.slice(i))}</span>`;
+}
+
 function renderMetric(m: Metric, providerId: string): string {
   if (m.kind === "progress" && m.used_percent !== null) {
     // An expiring credit past its deadline is dead — a stale/restored
@@ -1443,7 +1451,7 @@ function renderCard(s: Snapshot): string {
     <article class="provider${muted}" data-provider="${escapeHtml(s.id)}">
       <div class="provider-head">
         <span class="provider-icon drag-handle" title="${escapeHtml(t("card.drag"))}">${icon || '<span class="grip-glyph">⠿</span>'}</span>
-        <span class="provider-name">${escapeHtml(s.name)}</span>
+        <span class="provider-name">${providerNameHtml(s.name)}</span>
         ${planChip}
         ${stale}
         <span class="spacer"></span>
