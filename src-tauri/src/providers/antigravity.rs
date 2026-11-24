@@ -5,6 +5,8 @@
 //!    keeps in Windows Credential Manager (`gemini:antigravity`).
 //! 3. Report honestly when neither works.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -24,11 +26,30 @@ const GOOGLE_CLIENT_ID: &str =
     "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 const GOOGLE_CLIENT_SECRET: &str = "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";
 
+/// Process discovery spawns PowerShell and netstat. When no Antigravity IDE
+/// server was found, skip the scan for a while instead of repeating it on
+/// every poll; the cloud path returns the same numbers meanwhile.
+static NO_SERVER_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+const NO_SERVER_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// Quotas move slowly (5 h and weekly windows), so a successful cloud read
+/// is reused for a few minutes instead of calling Google every poll.
+static CLOUD_CACHE: Mutex<Option<(i64, Snapshot)>> = Mutex::new(None);
+const CLOUD_TTL_MS: i64 = 3 * 60 * 1000;
+
 pub async fn snapshot() -> Snapshot {
-    // Process discovery + netstat are blocking child-process calls.
-    let servers = tauri::async_runtime::spawn_blocking(discover_language_servers)
-        .await
-        .unwrap_or_default();
+    let servers = if now_ms() < NO_SERVER_UNTIL_MS.load(Ordering::Relaxed) {
+        Vec::new()
+    } else {
+        // Process discovery + netstat are blocking child-process calls.
+        let found = tauri::async_runtime::spawn_blocking(discover_language_servers)
+            .await
+            .unwrap_or_default();
+        if found.is_empty() {
+            NO_SERVER_UNTIL_MS.store(now_ms() + NO_SERVER_TTL_MS, Ordering::Relaxed);
+        }
+        found
+    };
 
     for server in &servers {
         if let Some(snap) = try_language_server(server).await {
@@ -36,8 +57,24 @@ pub async fn snapshot() -> Snapshot {
         }
     }
 
+    if let Some((at, snap)) = CLOUD_CACHE.lock().ok().and_then(|g| g.clone()) {
+        if now_ms() - at < CLOUD_TTL_MS {
+            return snap;
+        }
+    }
+
     match try_cloud().await {
-        CloudResult::Ok(snap) => snap,
+        CloudResult::Ok(snap) => {
+            if let Ok(mut guard) = CLOUD_CACHE.lock() {
+                *guard = Some((now_ms(), snap.clone()));
+            }
+            snap
+        }
+        CloudResult::SchemaChanged => Snapshot::error(
+            ID,
+            NAME,
+            "Antigravity quota format changed; Pane could not read any limits.".into(),
+        ),
         CloudResult::AuthExpired => Snapshot::error(
             ID,
             NAME,
@@ -238,11 +275,18 @@ async fn try_language_server(server: &LanguageServer) -> Option<Snapshot> {
             ls_call(&scheme, port, &server.csrf_token, "RetrieveUserQuotaSummary").await
         {
             let payload = doc.get("response").unwrap_or(&doc);
-            let metrics = parse_quota_buckets(payload);
+            let mut metrics = parse_quota_buckets(payload);
             if !metrics.is_empty() {
-                let plan = ls_call(&scheme, port, &server.csrf_token, "GetUserStatus")
-                    .await
-                    .and_then(|d| extract_plan(&d));
+                let status = ls_call(&scheme, port, &server.csrf_token, "GetUserStatus").await;
+                // The summary now lists only the Claude/GPT group; Gemini
+                // allowances live in the per-model configs.
+                if !has_gemini_row(&metrics) {
+                    if let Some(doc) = &status {
+                        let entries = model_config_entries(doc);
+                        metrics = with_gemini_rows(metrics, gemini_rows(&entries));
+                    }
+                }
+                let plan = status.as_ref().and_then(extract_plan);
                 return Some(Snapshot::ok(ID, NAME, plan, metrics));
             }
         }
@@ -264,6 +308,7 @@ async fn try_language_server(server: &LanguageServer) -> Option<Snapshot> {
 
 enum CloudResult {
     Ok(Snapshot),
+    SchemaChanged,
     AuthExpired,
     Unavailable,
     NoCredentials,
@@ -322,6 +367,13 @@ enum Refresh {
     Unavailable,
 }
 
+/// Deliberate exception to Pane's "never refresh another client's
+/// credentials" rule, kept because Antigravity's access token lasts only an
+/// hour and the IDE is rarely open. It is safe here because (a) Google's
+/// refresh grant does not rotate the refresh token, so the IDE's stored login
+/// keeps working; (b) the new access token goes only to Pane's own
+/// `antigravity-token.json`, never back into Credential Manager; and (c) any
+/// `refresh_token` in the response is ignored. Do not change (b) or (c).
 async fn refresh_google_token(refresh_token: &str) -> Refresh {
     let form = [
         ("client_id", GOOGLE_CLIENT_ID),
@@ -377,24 +429,44 @@ async fn cloud_call(access_token: &str, path: &str) -> Result<Option<Value>, boo
     Ok(None)
 }
 
-async fn cloud_snapshot(access_token: &str) -> Result<Option<Snapshot>, bool> {
+enum CloudRead {
+    Snap(Snapshot),
+    /// The response listed quota buckets but none could be read.
+    SchemaChanged,
+    NoData,
+}
+
+async fn cloud_snapshot(access_token: &str) -> Result<CloudRead, bool> {
     let doc = cloud_call(access_token, "/v1internal:retrieveUserQuotaSummary").await?;
     if let Some(doc) = doc {
-        let metrics = parse_quota_buckets(&doc);
-        if !metrics.is_empty() {
-            let plan = match cloud_call(access_token, "/v1internal:loadCodeAssist").await {
-                Ok(Some(d)) => d
-                    .get("paidTier")
-                    .or_else(|| d.get("currentTier"))
-                    .and_then(|t| t.get("name"))
-                    .and_then(Value::as_str)
-                    .map(format_plan),
-                _ => None,
-            };
-            return Ok(Some(Snapshot::ok(ID, NAME, plan, metrics)));
+        let mut metrics = parse_quota_buckets(&doc);
+        if metrics.is_empty() {
+            return Ok(if count_buckets(&doc) > 0 {
+                CloudRead::SchemaChanged
+            } else {
+                CloudRead::NoData
+            });
         }
+        if !has_gemini_row(&metrics) {
+            if let Ok(Some(models)) =
+                cloud_call(access_token, "/v1internal:fetchAvailableModels").await
+            {
+                let entries = available_model_entries(&models);
+                metrics = with_gemini_rows(metrics, gemini_rows(&entries));
+            }
+        }
+        let plan = match cloud_call(access_token, "/v1internal:loadCodeAssist").await {
+            Ok(Some(d)) => d
+                .get("paidTier")
+                .or_else(|| d.get("currentTier"))
+                .and_then(|t| t.get("name"))
+                .and_then(Value::as_str)
+                .map(format_plan),
+            _ => None,
+        };
+        return Ok(CloudRead::Snap(Snapshot::ok(ID, NAME, plan, metrics)));
     }
-    Ok(None)
+    Ok(CloudRead::NoData)
 }
 
 async fn try_cloud() -> CloudResult {
@@ -417,8 +489,9 @@ async fn try_cloud() -> CloudResult {
     let mut auth_failed = false;
     for token in &candidates {
         match cloud_snapshot(token).await {
-            Ok(Some(snap)) => return CloudResult::Ok(snap),
-            Ok(None) => return CloudResult::Unavailable,
+            Ok(CloudRead::Snap(snap)) => return CloudResult::Ok(snap),
+            Ok(CloudRead::SchemaChanged) => return CloudResult::SchemaChanged,
+            Ok(CloudRead::NoData) => return CloudResult::Unavailable,
             Err(_) => auth_failed = true,
         }
     }
@@ -432,8 +505,9 @@ async fn try_cloud() -> CloudResult {
             Refresh::Refreshed(access, expires_at) => {
                 save_cached_refresh(&access, expires_at);
                 match cloud_snapshot(&access).await {
-                    Ok(Some(snap)) => CloudResult::Ok(snap),
-                    Ok(None) => CloudResult::Unavailable,
+                    Ok(CloudRead::Snap(snap)) => CloudResult::Ok(snap),
+                    Ok(CloudRead::SchemaChanged) => CloudResult::SchemaChanged,
+                    Ok(CloudRead::NoData) => CloudResult::Unavailable,
                     Err(_) => CloudResult::AuthExpired,
                 }
             }
@@ -453,12 +527,32 @@ const FIVE_HOURS_MS: i64 = 5 * 60 * 60 * 1000;
 const ONE_WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 fn bucket_label(bucket_id: &str) -> Option<(&'static str, i64, usize)> {
-    // label, period, sort order — exact bucketId match like the Mac app.
+    // label, period, sort order. Known IDs keep short, stable labels.
     match bucket_id {
         "gemini-5h" => Some(("Session", FIVE_HOURS_MS, 0)),
         "gemini-weekly" => Some(("Weekly", ONE_WEEK_MS, 1)),
         "3p-5h" => Some(("Claude", FIVE_HOURS_MS, 2)),
         "3p-weekly" => Some(("Claude Weekly", ONE_WEEK_MS, 3)),
+        _ => None,
+    }
+}
+
+/// `"5h"`, `"weekly"`, `"24h"`, `"7d"`, `"daily"` -> window length.
+fn window_period_ms(window: &str) -> Option<i64> {
+    let w = window.trim().to_lowercase();
+    match w.as_str() {
+        "hourly" => return Some(3_600_000),
+        "daily" => return Some(24 * 3_600_000),
+        "weekly" => return Some(ONE_WEEK_MS),
+        "monthly" => return Some(30 * 24 * 3_600_000),
+        _ => {}
+    }
+    let (num, unit) = w.split_at(w.find(|c: char| !c.is_ascii_digit())?);
+    let n: i64 = num.parse().ok()?;
+    match unit {
+        "h" => Some(n * 3_600_000),
+        "d" => Some(n * 24 * 3_600_000),
+        "w" => Some(n * ONE_WEEK_MS),
         _ => None,
     }
 }
@@ -469,30 +563,63 @@ fn parse_iso_ms(v: Option<&Value>) -> Option<i64> {
         .map(|d| d.timestamp_millis())
 }
 
+/// How many buckets the response lists, readable or not.
+fn count_buckets(doc: &Value) -> usize {
+    doc.get("groups")
+        .and_then(Value::as_array)
+        .map(|groups| {
+            groups
+                .iter()
+                .map(|g| g.get("buckets").and_then(Value::as_array).map_or(0, Vec::len))
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Every bucket with a usable `remainingFraction` becomes a row. Known IDs
+/// get their fixed label; any other bucket is shown under its group's name
+/// and window instead of being dropped, so a new pool appears on the card
+/// the day Google adds it.
 fn parse_quota_buckets(doc: &Value) -> Vec<Metric> {
     let mut rows: Vec<(usize, Metric)> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let groups = doc.get("groups").and_then(Value::as_array).cloned().unwrap_or_default();
     for group in groups {
+        let group_name = group.get("displayName").and_then(Value::as_str).unwrap_or("").trim();
         let buckets = group.get("buckets").and_then(Value::as_array).cloned().unwrap_or_default();
         for bucket in buckets {
             let Some(id) = bucket.get("bucketId").and_then(Value::as_str) else { continue };
             if seen.iter().any(|s| s == id) {
                 continue;
             }
-            let Some((label, period_ms, order)) = bucket_label(id) else { continue };
             let Some(remaining) = bucket.get("remainingFraction").and_then(Value::as_f64) else {
                 continue;
             };
             if !remaining.is_finite() {
                 continue;
             }
+            let window = bucket.get("window").and_then(Value::as_str).unwrap_or("");
+            let (label, period_ms, order) = match bucket_label(id) {
+                Some((label, period, order)) => (label.to_string(), Some(period), order),
+                None => {
+                    let name = if group_name.is_empty() { id } else { group_name };
+                    let label = if window.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{name} {window}")
+                    };
+                    (label, window_period_ms(window), 100 + rows.len())
+                }
+            };
             seen.push(id.to_string());
             let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
             let resets_at = parse_iso_ms(bucket.get("resetTime"));
+            // "Claude and GPT models" -> "Claude and GPT": the card's footer is narrow.
+            let detail = (!group_name.is_empty())
+                .then(|| group_name.trim_end_matches(" models").to_string());
             rows.push((
                 order,
-                Metric::progress(label, used, None).with_reset(resets_at, Some(period_ms)),
+                Metric::progress(&label, used, detail).with_reset(resets_at, period_ms),
             ));
         }
     }
@@ -537,6 +664,105 @@ fn parse_model_configs(doc: &Value) -> Vec<Metric> {
     metrics
 }
 
+/// One model's quota reading: display name, remaining fraction, reset time.
+struct ModelQuota {
+    name: String,
+    remaining: f64,
+    resets_at: Option<i64>,
+}
+
+fn is_gemini(id_or_name: &str) -> bool {
+    id_or_name.to_lowercase().contains("gemini")
+}
+
+fn has_gemini_row(metrics: &[Metric]) -> bool {
+    metrics.iter().any(|m| m.label == "Session" || m.label.starts_with("Gemini"))
+}
+
+/// Cloud Code `fetchAvailableModels`: `{models: {id: {displayName, quotaInfo}}}`.
+fn available_model_entries(doc: &Value) -> Vec<ModelQuota> {
+    let Some(models) = doc.get("models").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (id, model) in models {
+        let name = model.get("displayName").and_then(Value::as_str).unwrap_or(id);
+        if !is_gemini(id) && !is_gemini(name) {
+            continue;
+        }
+        let Some(remaining) = model.pointer("/quotaInfo/remainingFraction").and_then(Value::as_f64)
+        else {
+            continue;
+        };
+        out.push(ModelQuota {
+            name: name.to_string(),
+            remaining,
+            resets_at: parse_iso_ms(model.pointer("/quotaInfo/resetTime")),
+        });
+    }
+    out
+}
+
+/// Language-server `GetUserStatus` per-model configs (Gemini only).
+fn model_config_entries(doc: &Value) -> Vec<ModelQuota> {
+    let configs = doc
+        .pointer("/userStatus/cascadeModelConfigData/clientModelConfigs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for cfg in configs {
+        let label = cfg.get("label").and_then(Value::as_str).unwrap_or_default();
+        if !is_gemini(label) {
+            continue;
+        }
+        let Some(remaining) = cfg.pointer("/quotaInfo/remainingFraction").and_then(Value::as_f64)
+        else {
+            continue;
+        };
+        out.push(ModelQuota {
+            name: label.to_string(),
+            remaining,
+            resets_at: parse_iso_ms(cfg.pointer("/quotaInfo/resetTime")),
+        });
+    }
+    out
+}
+
+/// Gemini models normally share one pool, so they collapse to a single
+/// "Gemini" row. If readings differ, each distinct model gets its own row.
+fn gemini_rows(entries: &[ModelQuota]) -> Vec<Metric> {
+    let valid: Vec<&ModelQuota> = entries.iter().filter(|e| e.remaining.is_finite()).collect();
+    let Some(first) = valid.first() else { return Vec::new() };
+    let same_pool = valid
+        .iter()
+        .all(|e| (e.remaining - first.remaining).abs() < 1e-6 && e.resets_at == first.resets_at);
+    let row = |label: &str, detail: Option<String>, e: &ModelQuota| {
+        let used = ((1.0 - e.remaining) * 100.0).clamp(0.0, 100.0);
+        Metric::progress(label, used, detail).with_reset(e.resets_at, Some(FIVE_HOURS_MS))
+    };
+    if same_pool {
+        let detail = format!("{} models", valid.len());
+        return vec![row("Gemini", Some(detail), first)];
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut rows = Vec::new();
+    for e in valid {
+        if seen.contains(&e.name.as_str()) {
+            continue;
+        }
+        seen.push(&e.name);
+        rows.push(row(&e.name, None, e));
+    }
+    rows
+}
+
+/// Gemini rows lead, matching the old Session-first order.
+fn with_gemini_rows(metrics: Vec<Metric>, mut gemini: Vec<Metric>) -> Vec<Metric> {
+    gemini.extend(metrics);
+    gemini
+}
+
 fn format_plan(raw: &str) -> String {
     let stripped = raw.trim().trim_start_matches("Google AI ").trim();
     for tier in ["Ultra", "Pro", "Free"] {
@@ -557,6 +783,86 @@ fn extract_plan(doc: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    // Real responses captured 2026-11-23, with bulky/identifying fields removed.
+    const SUMMARY: &str = include_str!("../../tests/fixtures/antigravity/retrieve_user_quota_summary.json");
+    const MODELS: &str = include_str!("../../tests/fixtures/antigravity/fetch_available_models.json");
+
+    #[test]
+    fn real_summary_gives_claude_rows_with_pool_name() {
+        let doc: Value = serde_json::from_str(SUMMARY).unwrap();
+        let rows = parse_quota_buckets(&doc);
+        let labels: Vec<&str> = rows.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, ["Claude", "Claude Weekly"]);
+        assert_eq!(rows[0].period_ms, Some(FIVE_HOURS_MS));
+        assert_eq!(rows[1].period_ms, Some(ONE_WEEK_MS));
+        assert_eq!(rows[0].detail.as_deref(), Some("Claude and GPT"));
+    }
+
+    #[test]
+    fn real_models_collapse_to_one_gemini_row() {
+        let doc: Value = serde_json::from_str(MODELS).unwrap();
+        let rows = gemini_rows(&available_model_entries(&doc));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "Gemini");
+        assert!(rows[0].detail.as_deref().unwrap().ends_with(" models"));
+        assert!(rows[0].resets_at.is_some());
+    }
+
+    #[test]
+    fn unknown_bucket_is_shown_not_dropped() {
+        let doc = json!({"groups": [{"displayName": "Imagen models", "buckets": [
+            {"bucketId": "img-daily", "window": "daily", "remainingFraction": 0.4, "resetTime": "2026-11-24T00:00:00Z"}
+        ]}]});
+        let rows = parse_quota_buckets(&doc);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "Imagen models daily");
+        assert_eq!(rows[0].period_ms, Some(24 * 3_600_000));
+        assert!((rows[0].used_percent.unwrap() - 60.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn unreadable_buckets_count_as_format_change() {
+        let doc = json!({"groups": [{"buckets": [{"bucketId": "x", "usage": 3}]}]});
+        assert!(parse_quota_buckets(&doc).is_empty());
+        assert_eq!(count_buckets(&doc), 1);
+        assert_eq!(count_buckets(&json!({})), 0);
+    }
+
+    #[test]
+    fn window_names_parse() {
+        assert_eq!(window_period_ms("5h"), Some(FIVE_HOURS_MS));
+        assert_eq!(window_period_ms("weekly"), Some(ONE_WEEK_MS));
+        assert_eq!(window_period_ms("7d"), Some(ONE_WEEK_MS));
+        assert_eq!(window_period_ms("fortnightly"), None);
+        assert_eq!(window_period_ms(""), None);
+    }
+
+    #[test]
+    fn gemini_models_share_one_row() {
+        let doc = json!({"models": {
+            "gemini-3.1-flash-lite": {"displayName": "Gemini 3.1 Flash Lite", "quotaInfo": {"remainingFraction": 0.75, "resetTime": "2026-11-23T01:40:38Z"}},
+            "gemini-3.5-flash-lite": {"displayName": "Gemini 3.5 Flash Lite", "quotaInfo": {"remainingFraction": 0.75, "resetTime": "2026-11-23T01:40:38Z"}},
+            "claude-opus-5-5-medium": {"displayName": "Claude Opus 5.5", "quotaInfo": {"remainingFraction": 1.0}},
+        }});
+        let rows = gemini_rows(&available_model_entries(&doc));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "Gemini");
+        assert!((rows[0].used_percent.unwrap() - 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn differing_gemini_pools_get_own_rows() {
+        let doc = json!({"models": {
+            "gemini-a": {"displayName": "Gemini A", "quotaInfo": {"remainingFraction": 0.5}},
+            "gemini-b": {"displayName": "Gemini B", "quotaInfo": {"remainingFraction": 0.9}},
+        }});
+        let labels: Vec<String> =
+            gemini_rows(&available_model_entries(&doc)).into_iter().map(|m| m.label).collect();
+        assert_eq!(labels.len(), 2);
+    }
+
     /// Live probe against this machine's real credentials — run manually via
     /// `cargo test --lib antigravity -- --ignored --nocapture`. Prints field
     /// names and numbers only, never token values.

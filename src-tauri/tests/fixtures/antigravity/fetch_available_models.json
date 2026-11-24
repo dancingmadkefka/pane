@@ -1,0 +1,169 @@
+{
+ "models": {
+  "gemini-3.1-flash-image": {
+   "displayName": "Gemini 3.1 Flash Image",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "claude-opus-5-5-low": {
+   "displayName": "Claude Opus 5.5 (Low)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_ANTHROPIC_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_ANTHROPIC"
+  },
+  "tab_jump_flash_lite_preview": {
+   "quotaInfo": {
+    "remainingFraction": 1
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "gemini-2.5-flash-thinking": {
+   "displayName": "Gemini 3.5 Flash Lite",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "claude-opus-5-5-medium": {
+   "displayName": "Claude Opus 5.5 (Medium)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_ANTHROPIC_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_ANTHROPIC"
+  },
+  "claude-sonnet-5-5-low": {
+   "displayName": "Claude Sonnet 5.5 (Low)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_ANTHROPIC_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_ANTHROPIC"
+  },
+  "gemini-3-flash": {
+   "displayName": "Gemini 3 Flash",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "gemini-4-hydrogen-sonar": {
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "gemini-3.1-flash-lite": {
+   "displayName": "Gemini 3.1 Flash Lite",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "gemini-2.5-flash": {
+   "displayName": "Gemini 3.5 Flash Lite",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "claude-sonnet-5-5-medium": {
+   "displayName": "Claude Sonnet 5.5 (Medium)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_ANTHROPIC_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_ANTHROPIC"
+  },
+  "gemini-2.5-flash-lite": {
+   "displayName": "Gemini 3.5 Flash Lite",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "gemini-3.5-flash-lite": {
+   "displayName": "Gemini 3.5 Flash Lite",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "claude-sonnet-5-5-high": {
+   "displayName": "Claude Sonnet 5.5 (High)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_ANTHROPIC_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_ANTHROPIC"
+  },
+  "gemini-2.5-pro": {
+   "displayName": "Gemini 2.5 Pro",
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "claude-opus-5-5-high": {
+   "displayName": "Claude Opus 5.5 (High)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_ANTHROPIC_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_ANTHROPIC"
+  },
+  "tab_flash_lite_preview": {
+   "quotaInfo": {
+    "remainingFraction": 1
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  },
+  "gpt-oss-120b-medium": {
+   "displayName": "GPT-OSS 120B (Medium)",
+   "quotaInfo": {
+    "remainingFraction": 1,
+    "resetTime": "2026-11-24T06:32:24Z"
+   },
+   "apiProvider": "API_PROVIDER_OPENAI_VERTEX",
+   "modelProvider": "MODEL_PROVIDER_OPENAI"
+  },
+  "gemini-3.8-flash-tiered": {
+   "quotaInfo": {
+    "remainingFraction": 0.54242027,
+    "resetTime": "2026-11-24T02:54:47Z"
+   },
+   "apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+   "modelProvider": "MODEL_PROVIDER_GOOGLE"
+  }
+ }
+}
