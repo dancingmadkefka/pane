@@ -103,11 +103,14 @@ pub(crate) fn provider_json(s: &Snapshot, fetched_at: &str) -> Value {
                     "color": Value::Null,
                 })
             } else {
+                // The capacity row's detail is the card's internal history
+                // blob (JSON for the popover chart), not a display subtitle.
+                let subtitle = if m.label == "Weekly capacity" { None } else { m.detail.clone() };
                 json!({
                     "type": "text",
                     "label": m.label,
                     "value": m.value,
-                    "subtitle": m.detail,
+                    "subtitle": subtitle,
                     "resetsAt": m.resets_at.map(iso8601),
                     "color": Value::Null,
                 })
@@ -286,6 +289,16 @@ mod tests {
         for leak in ["cred-abc123", "cred-def456", "expires_at"] {
             assert!(!raw.contains(leak), "local HTTP leaked {leak}: {raw}");
         }
+    }
+
+    #[test]
+    fn capacity_history_blob_stays_off_the_wire() {
+        let mut row = Metric::text("Weekly capacity", "collecting…".into());
+        row.detail = Some(r#"{"current":{"used_pct":36.0}}"#.into());
+        let snap = Snapshot::ok("claude", "Claude", None, vec![row]);
+        let output = provider_json(&snap, "2026-11-23T00:00:00Z");
+        assert_eq!(output["lines"][0]["subtitle"], serde_json::Value::Null);
+        assert!(!output.to_string().contains("used_pct"));
     }
 
     #[test]
