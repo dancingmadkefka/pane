@@ -1,3 +1,5 @@
+> **This is a fork.** It never refreshes other tools' credentials, and it adds opt-in network access and an Android widget. See [FORK.md](FORK.md) for everything that differs from [upstream](https://github.com/ItsJazii/pane).
+
 <div align="center">
 
 # Pane
