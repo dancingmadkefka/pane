@@ -1284,7 +1284,7 @@ function renderMetric(m: Metric, providerId: string): string {
   return `
     <div class="metric-text">
       <span>${escapeHtml(displayMetricLabel(m.label))}</span>
-      <span class="detail">${escapeHtml(displayMetricDetail(m.value ?? ""))}</span>
+      <span class="detail${m.value === "Inactive" ? " inactive" : ""}">${escapeHtml(displayMetricDetail(m.value ?? ""))}</span>
     </div>`;
 }
 

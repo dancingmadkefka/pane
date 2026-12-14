@@ -1,7 +1,7 @@
 //! Antigravity (Google's AI IDE). Mirrors the Mac app's three-step strategy:
 //! 1. Talk to the IDE's local language server (found by scanning processes
 //!    for `language_server*` / `agy` started with Antigravity flags).
-//! 2. Fall back to Google's Cloud Code API with the OAuth token Antigravity
+//! 2. Fall back to Google's remote quota summary, then Cloud Code, with the OAuth token Antigravity
 //!    keeps in Windows Credential Manager (`gemini:antigravity`).
 //! 3. Report honestly when neither works.
 
@@ -37,7 +37,28 @@ const NO_SERVER_TTL_MS: i64 = 5 * 60 * 1000;
 static CLOUD_CACHE: Mutex<Option<(i64, Snapshot)>> = Mutex::new(None);
 const CLOUD_TTL_MS: i64 = 3 * 60 * 1000;
 
+/// The last local endpoint that answered, tried before rediscovering so a
+/// running IDE costs one loopback call per poll instead of a process scan.
+static LAST_ENDPOINT: Mutex<Option<Endpoint>> = Mutex::new(None);
+
 pub async fn snapshot() -> Snapshot {
+    // Hub sessions change on every launch. Check before the legacy discovery
+    // cooldown and cloud cache, and never cache the hub credential or port.
+    if let Ok(Some(hub)) = tauri::async_runtime::spawn_blocking(discover_hub).await {
+        if let Some(snap) = try_endpoint(&hub).await {
+            return snap;
+        }
+    }
+    let cached = LAST_ENDPOINT.lock().ok().and_then(|g| g.clone());
+    if let Some(ep) = cached {
+        if let Some(snap) = try_endpoint(&ep).await {
+            return snap;
+        }
+        if let Ok(mut g) = LAST_ENDPOINT.lock() {
+            *g = None;
+        }
+    }
+
     let servers = if now_ms() < NO_SERVER_UNTIL_MS.load(Ordering::Relaxed) {
         Vec::new()
     } else {
@@ -144,6 +165,81 @@ fn flag_value(tokens: &[&str], flag: &str) -> Option<String> {
     None
 }
 
+fn loopback_listeners(netstat: &str) -> impl Iterator<Item = (u16, u32)> + '_ {
+    netstat.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        if fields.next()? != "TCP" {
+            return None;
+        }
+        let port = fields.next()?.strip_prefix("127.0.0.1:")?.parse().ok()?;
+        fields.next()?;
+        if fields.next()? != "LISTENING" {
+            return None;
+        }
+        Some((port, fields.next()?.parse().ok()?))
+    })
+}
+
+fn is_antigravity_hub(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: the handle is owned here, the buffer holds len UTF-16 units,
+    // and the query finishes before the handle is closed.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let result = QueryFullProcessImageNameW(
+            handle, PROCESS_NAME_WIN32, windows_core::PWSTR(path.as_mut_ptr()), &mut len,
+        );
+        let _ = CloseHandle(handle);
+        if result.is_err() {
+            return false;
+        }
+    }
+    let Some(local) = dirs::data_local_dir() else { return false };
+    let expected = local.join(r"Programs\Antigravity\resources\bin\language_server.exe");
+    String::from_utf16_lossy(&path[..len as usize]).eq_ignore_ascii_case(&expected.to_string_lossy())
+}
+
+fn hub_endpoint(record: &Value, port: u16, pid: u32) -> Option<Endpoint> {
+    if port == 0 || pid == 0 || record.get("pid")?.as_u64()? != u64::from(pid)
+        || record.get("httpPort")?.as_u64()? != u64::from(port)
+    {
+        return None;
+    }
+    let csrf = record.get("csrfToken")?.as_str()?.trim();
+    if csrf.is_empty() {
+        return None;
+    }
+    Some(Endpoint { scheme: "http", port, csrf: csrf.to_owned() })
+}
+
+fn discover_hub() -> Option<Endpoint> {
+    // Antigravity leaves old hub_<httpPort>.json files behind. Start from
+    // live listeners and require the exact owner, port and executable.
+    let dir = dirs::home_dir()?.join(".gemini/antigravity/daemon");
+    if !dir.is_dir() {
+        return None;
+    }
+    let netstat = run_hidden("netstat", &["-ano", "-p", "TCP"])?;
+    let candidates = loopback_listeners(&netstat).filter_map(|(port, pid)| {
+        let path = dir.join(format!("hub_{port}.json"));
+        let meta = path.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 16384 || !is_antigravity_hub(pid) {
+            return None;
+        }
+        let record: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        Some((meta.modified().ok()?, hub_endpoint(&record, port, pid)?))
+    });
+    candidates.max_by_key(|(modified, _)| *modified).map(|(_, endpoint)| endpoint)
+}
+
 fn discover_language_servers() -> Vec<LanguageServer> {
     let script = "Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(language_server|agy)' } | Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress";
     let raw = match run_hidden("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
@@ -172,6 +268,10 @@ fn discover_language_servers() -> Vec<LanguageServer> {
             continue;
         }
         let tokens: Vec<&str> = cmdline.split_whitespace().collect();
+        let name = p.get("Name").and_then(Value::as_str).unwrap_or("").to_lowercase();
+
+        // Retain the older agy and command-line discovery paths.
+        let is_agy = name.starts_with("agy");
 
         // Only Antigravity's own language server — Windsurf ships the same
         // binary with a different --ide_name.
@@ -180,7 +280,8 @@ fn discover_language_servers() -> Vec<LanguageServer> {
             .unwrap_or_default()
             .to_lowercase();
         let app_data = flag_value(&tokens, "--app_data_dir").unwrap_or_default().to_lowercase();
-        let is_antigravity = ide_name == "antigravity"
+        let is_antigravity = is_agy
+            || ide_name == "antigravity"
             || ide_name == "antigravity-ide"
             || app_data.contains("antigravity");
         if !is_antigravity {
@@ -193,7 +294,7 @@ fn discover_language_servers() -> Vec<LanguageServer> {
 
         let mut ports: Vec<u16> = netstat
             .lines()
-            .filter(|line| line.contains("LISTENING") && line.trim().ends_with(&pid.to_string()))
+            .filter(|line| line.contains("LISTENING") && line.split_whitespace().last().and_then(|s| s.parse::<u32>().ok()) == Some(pid))
             .filter_map(|line| {
                 let local = line.split_whitespace().nth(1)?;
                 let (addr, port) = local.rsplit_once(':')?;
@@ -207,11 +308,13 @@ fn discover_language_servers() -> Vec<LanguageServer> {
         ports.sort_unstable();
         ports.dedup();
 
-        if csrf_token.is_empty() || (ports.is_empty() && extension_port.is_none()) {
+        if (csrf_token.is_empty() && !is_agy) || (ports.is_empty() && extension_port.is_none()) {
             continue;
         }
         found.push(LanguageServer { ports, extension_port, csrf_token });
     }
+    // agy first: its summary carries both quota groups.
+    found.sort_by_key(|s| !s.csrf_token.is_empty());
     found
 }
 
@@ -223,14 +326,14 @@ fn discover_language_servers() -> Vec<LanguageServer> {
 /// pointed at 127.0.0.1. A legit server never redirects (a redirect would
 /// carry the csrf header cross-origin) and plaintext loopback must never
 /// ride a proxy.
-fn ls_client() -> reqwest::Client {
+fn ls_client() -> Option<reqwest::Client> {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .timeout(Duration::from_secs(10))
         .build()
-        .unwrap_or_else(|_| super::http())
+        .ok()
 }
 
 async fn ls_call(scheme: &str, port: u16, csrf: &str, method: &str) -> Option<Value> {
@@ -243,60 +346,75 @@ async fn ls_call(scheme: &str, port: u16, csrf: &str, method: &str) -> Option<Va
             "locale": "en",
         }
     });
-    let resp = ls_client()
+    let mut req = ls_client()?
         .post(&url)
         .header("Content-Type", "application/json")
-        .header("Connect-Protocol-Version", "1")
-        .header("x-codeium-csrf-token", csrf)
-        .json(&body)
-        .send()
-        .await
-        .ok()?;
+        .header("Connect-Protocol-Version", "1");
+    if !csrf.is_empty() {
+        req = req.header("x-codeium-csrf-token", csrf);
+    }
+    let resp = req.json(&body).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
     resp.json::<Value>().await.ok()
 }
 
+#[derive(Clone)]
+struct Endpoint {
+    scheme: &'static str,
+    port: u16,
+    csrf: String,
+}
+
 async fn try_language_server(server: &LanguageServer) -> Option<Snapshot> {
-    let mut attempts: Vec<(String, u16)> = Vec::new();
+    let mut attempts: Vec<Endpoint> = Vec::new();
     for scheme in ["https", "http"] {
         for port in &server.ports {
-            attempts.push((scheme.to_string(), *port));
+            attempts.push(Endpoint { scheme, port: *port, csrf: server.csrf_token.clone() });
         }
     }
     if let Some(ext) = server.extension_port {
-        attempts.push(("http".into(), ext));
+        attempts.push(Endpoint { scheme: "http", port: ext, csrf: server.csrf_token.clone() });
     }
 
-    for (scheme, port) in attempts {
-        // Authoritative endpoint first: merged pools + weekly windows.
-        if let Some(doc) =
-            ls_call(&scheme, port, &server.csrf_token, "RetrieveUserQuotaSummary").await
-        {
-            let payload = doc.get("response").unwrap_or(&doc);
-            let mut metrics = parse_quota_buckets(payload);
-            if !metrics.is_empty() {
-                let status = ls_call(&scheme, port, &server.csrf_token, "GetUserStatus").await;
-                // The summary now lists only the Claude/GPT group; Gemini
-                // allowances live in the per-model configs.
-                if !has_gemini_row(&metrics) {
-                    if let Some(doc) = &status {
-                        let entries = model_config_entries(doc);
-                        metrics = with_gemini_rows(metrics, gemini_rows(&entries));
-                    }
-                }
-                let plan = status.as_ref().and_then(extract_plan);
-                return Some(Snapshot::ok(ID, NAME, plan, metrics));
+    for ep in attempts {
+        if let Some(snap) = try_endpoint(&ep).await {
+            if let Ok(mut g) = LAST_ENDPOINT.lock() {
+                *g = Some(ep);
             }
+            return Some(snap);
         }
-        // Legacy: per-model configs pooled into Session/Claude.
-        if let Some(doc) = ls_call(&scheme, port, &server.csrf_token, "GetUserStatus").await {
-            let metrics = parse_model_configs(&doc);
-            if !metrics.is_empty() {
-                let plan = extract_plan(&doc);
-                return Some(Snapshot::ok(ID, NAME, plan, metrics));
+    }
+    None
+}
+
+async fn try_endpoint(ep: &Endpoint) -> Option<Snapshot> {
+    let (scheme, port, csrf) = (ep.scheme, ep.port, ep.csrf.as_str());
+    // Authoritative endpoint first: merged pools + weekly windows.
+    if let Some(doc) = ls_call(scheme, port, csrf, "RetrieveUserQuotaSummary").await {
+        let payload = doc.get("response").unwrap_or(&doc);
+        let mut metrics = parse_quota_buckets(payload);
+        if !metrics.is_empty() {
+            let status = ls_call(scheme, port, csrf, "GetUserStatus").await;
+            // Some servers list only the Claude/GPT group; Gemini
+            // allowances then come from the per-model configs.
+            if !has_gemini_row(&metrics) {
+                if let Some(doc) = &status {
+                    let entries = model_config_entries(doc);
+                    metrics = with_gemini_rows(metrics, gemini_rows(&entries));
+                }
             }
+            let plan = status.as_ref().and_then(extract_plan);
+            return Some(Snapshot::ok(ID, NAME, plan, metrics));
+        }
+    }
+    // Legacy: per-model configs pooled into Gemini/Claude.
+    if let Some(doc) = ls_call(scheme, port, csrf, "GetUserStatus").await {
+        let metrics = parse_model_configs(&doc);
+        if !metrics.is_empty() {
+            let plan = extract_plan(&doc);
+            return Some(Snapshot::ok(ID, NAME, plan, metrics));
         }
     }
     None
@@ -436,9 +554,33 @@ enum CloudRead {
     NoData,
 }
 
+// Google's remote Antigravity summary wraps the same response as the hub.
+// The older Cloud Code summary can omit both Gemini windows.
+fn remote_summary(doc: &Value) -> Option<Vec<Metric>> {
+    let payload = doc.pointer("/summary/response")?;
+    let rows = parse_quota_buckets(payload);
+    rows.iter().any(|row| row.label == "Gemini Weekly").then_some(rows)
+}
+
+async fn remote_quota(access_token: &str) -> Option<Vec<Metric>> {
+    let mut resp = super::http_no_redirect()
+        .get("https://aicode.googleapis.com/v1alpha/remote:getUserQuotaSummary")
+        .bearer_auth(access_token)
+        .header("Accept", "application/json")
+        .header("User-Agent", "antigravity")
+        .timeout(Duration::from_secs(6))
+        .send().await.ok()?
+        .error_for_status().ok()?;
+    let body = super::read_body_bounded(&mut resp, 1024 * 1024, "Antigravity quota").await.ok()?;
+    let doc: Value = serde_json::from_slice(&body).ok()?;
+    remote_summary(&doc)
+}
+
 async fn cloud_snapshot(access_token: &str) -> Result<CloudRead, bool> {
-    let doc = cloud_call(access_token, "/v1internal:retrieveUserQuotaSummary").await?;
-    if let Some(doc) = doc {
+    // A failure of the optional remote API alone must never trigger token refresh.
+    let metrics = if let Some(rows) = remote_quota(access_token).await {
+        rows
+    } else if let Some(doc) = cloud_call(access_token, "/v1internal:retrieveUserQuotaSummary").await? {
         let mut metrics = parse_quota_buckets(&doc);
         if metrics.is_empty() {
             return Ok(if count_buckets(&doc) > 0 {
@@ -455,18 +597,20 @@ async fn cloud_snapshot(access_token: &str) -> Result<CloudRead, bool> {
                 metrics = with_gemini_rows(metrics, gemini_rows(&entries));
             }
         }
-        let plan = match cloud_call(access_token, "/v1internal:loadCodeAssist").await {
-            Ok(Some(d)) => d
-                .get("paidTier")
-                .or_else(|| d.get("currentTier"))
-                .and_then(|t| t.get("name"))
-                .and_then(Value::as_str)
-                .map(format_plan),
-            _ => None,
-        };
-        return Ok(CloudRead::Snap(Snapshot::ok(ID, NAME, plan, metrics)));
-    }
-    Ok(CloudRead::NoData)
+        metrics
+    } else {
+        return Ok(CloudRead::NoData);
+    };
+    let plan = match cloud_call(access_token, "/v1internal:loadCodeAssist").await {
+        Ok(Some(d)) => d
+            .get("paidTier")
+            .or_else(|| d.get("currentTier"))
+            .and_then(|t| t.get("name"))
+            .and_then(Value::as_str)
+            .map(format_plan),
+        _ => None,
+    };
+    Ok(CloudRead::Snap(Snapshot::ok(ID, NAME, plan, metrics)))
 }
 
 async fn try_cloud() -> CloudResult {
@@ -529,10 +673,11 @@ const ONE_WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 fn bucket_label(bucket_id: &str) -> Option<(&'static str, i64, usize)> {
     // label, period, sort order. Known IDs keep short, stable labels.
     match bucket_id {
-        "gemini-5h" => Some(("Session", FIVE_HOURS_MS, 0)),
-        "gemini-weekly" => Some(("Weekly", ONE_WEEK_MS, 1)),
-        "3p-5h" => Some(("Claude", FIVE_HOURS_MS, 2)),
-        "3p-weekly" => Some(("Claude Weekly", ONE_WEEK_MS, 3)),
+        // Same groups and order as Antigravity's own usage panel.
+        "gemini-weekly" => Some(("Gemini Weekly", ONE_WEEK_MS, 0)),
+        "gemini-5h" => Some(("Gemini 5h", FIVE_HOURS_MS, 1)),
+        "3p-weekly" => Some(("Claude & GPT Weekly", ONE_WEEK_MS, 2)),
+        "3p-5h" => Some(("Claude & GPT 5h", FIVE_HOURS_MS, 3)),
         _ => None,
     }
 }
@@ -614,12 +759,16 @@ fn parse_quota_buckets(doc: &Value) -> Vec<Metric> {
             seen.push(id.to_string());
             let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
             let resets_at = parse_iso_ms(bucket.get("resetTime"));
-            // "Claude and GPT models" -> "Claude and GPT": the card's footer is narrow.
-            let detail = (!group_name.is_empty())
-                .then(|| group_name.trim_end_matches(" models").to_string());
+            // A disabled 5h bucket can report 100% remaining while the
+            // weekly limit blocks all use. Never present it as available.
+            if bucket.get("disabled").and_then(Value::as_bool) == Some(true) {
+                rows.push((order, Metric::text(&label, "Inactive".into())));
+                continue;
+            }
+            // The label already names the group.
             rows.push((
                 order,
-                Metric::progress(&label, used, detail).with_reset(resets_at, period_ms),
+                Metric::progress(&label, used, None).with_reset(resets_at, period_ms),
             ));
         }
     }
@@ -627,8 +776,8 @@ fn parse_quota_buckets(doc: &Value) -> Vec<Metric> {
     rows.into_iter().map(|(_, m)| m).collect()
 }
 
-/// Legacy shape: per-model quotas pooled into "Session" (Gemini) and
-/// "Claude" (everything else), keeping each pool's worst remaining fraction.
+/// Legacy shape: per-model quotas pooled into Gemini and Claude & GPT 5 h
+/// rows, keeping each pool's worst remaining fraction.
 fn parse_model_configs(doc: &Value) -> Vec<Metric> {
     let configs = doc
         .pointer("/userStatus/cascadeModelConfigData/clientModelConfigs")
@@ -653,7 +802,7 @@ fn parse_model_configs(doc: &Value) -> Vec<Metric> {
         }
     }
     let mut metrics = Vec::new();
-    for (idx, label) in [(0, "Session"), (1, "Claude")] {
+    for (idx, label) in [(0, "Gemini 5h"), (1, "Claude & GPT 5h")] {
         if let Some((remaining, resets_at)) = pools[idx] {
             let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
             metrics.push(
@@ -676,7 +825,7 @@ fn is_gemini(id_or_name: &str) -> bool {
 }
 
 fn has_gemini_row(metrics: &[Metric]) -> bool {
-    metrics.iter().any(|m| m.label == "Session" || m.label.starts_with("Gemini"))
+    metrics.iter().any(|m| m.label.starts_with("Gemini"))
 }
 
 /// Cloud Code `fetchAvailableModels`: `{models: {id: {displayName, quotaInfo}}}`.
@@ -730,7 +879,9 @@ fn model_config_entries(doc: &Value) -> Vec<ModelQuota> {
 }
 
 /// Gemini models normally share one pool, so they collapse to a single
-/// "Gemini" row. If readings differ, each distinct model gets its own row.
+/// "Gemini 5h" row (the per-model quota resets with the 5 h window; the
+/// weekly figure is only in the IDE's summary). If readings differ, each
+/// distinct model gets its own row.
 fn gemini_rows(entries: &[ModelQuota]) -> Vec<Metric> {
     let valid: Vec<&ModelQuota> = entries.iter().filter(|e| e.remaining.is_finite()).collect();
     let Some(first) = valid.first() else { return Vec::new() };
@@ -743,7 +894,7 @@ fn gemini_rows(entries: &[ModelQuota]) -> Vec<Metric> {
     };
     if same_pool {
         let detail = format!("{} models", valid.len());
-        return vec![row("Gemini", Some(detail), first)];
+        return vec![row("Gemini 5h", Some(detail), first)];
     }
     let mut seen: Vec<&str> = Vec::new();
     let mut rows = Vec::new();
@@ -757,7 +908,7 @@ fn gemini_rows(entries: &[ModelQuota]) -> Vec<Metric> {
     rows
 }
 
-/// Gemini rows lead, matching the old Session-first order.
+/// Gemini rows lead, matching Antigravity's panel.
 fn with_gemini_rows(metrics: Vec<Metric>, mut gemini: Vec<Metric>) -> Vec<Metric> {
     gemini.extend(metrics);
     gemini
@@ -788,16 +939,86 @@ mod tests {
     // Real responses captured 2026-11-23, with bulky/identifying fields removed.
     const SUMMARY: &str = include_str!("../../tests/fixtures/antigravity/retrieve_user_quota_summary.json");
     const MODELS: &str = include_str!("../../tests/fixtures/antigravity/fetch_available_models.json");
+    // Antigravity 2.38 `agy` host, captured 2026-12-06; same shape as the panel.
+    const AGY_SUMMARY: &str = include_str!("../../tests/fixtures/antigravity/agy_quota_summary.json");
+
+    #[test]
+    fn remote_quota_unwraps_hub_response_and_rejects_missing_weekly_data() {
+        let hub: Value = serde_json::from_str(AGY_SUMMARY).unwrap();
+        let remote = json!({"summary":hub});
+        let rows = remote_summary(&remote).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].label, "Gemini Weekly");
+        assert_eq!(rows[0].period_ms, Some(ONE_WEEK_MS));
+        assert_eq!(rows[1].label, "Gemini 5h");
+        assert!(remote_summary(&json!({"summary":{}})).is_none());
+        let third_party: Value = serde_json::from_str(SUMMARY).unwrap();
+        assert!(remote_summary(&json!({"summary":{"response":third_party}})).is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn live_cloud_quota_without_local_discovery() {
+        let CloudResult::Ok(snap) = tauri::async_runtime::block_on(try_cloud()) else {
+            panic!("No live Antigravity cloud snapshot");
+        };
+        for label in ["Gemini Weekly", "Gemini 5h", "Claude & GPT Weekly", "Claude & GPT 5h"] {
+            assert!(snap.metrics.iter().any(|m| m.label == label), "Missing {label}");
+        }
+    }
+
+    #[test]
+    fn hub_requires_matching_live_loopback_owner_and_session() {
+        let lines = "TCP 127.0.0.1:3456 0.0.0.0:0 LISTENING 1234\n\
+                     TCP 0.0.0.0:3456 0.0.0.0:0 LISTENING 234\n\
+                     TCP 127.0.0.1:1234 127.0.0.1:3456 ESTABLISHED 234";
+        assert_eq!(loopback_listeners(lines).collect::<Vec<_>>(), [(3456, 1234)]);
+        let mut record = json!({"pid":1234,"httpPort":3456,"csrfToken":"test"});
+        assert!(hub_endpoint(&record, 3456, 1234).is_some());
+        assert!(hub_endpoint(&record, 3456, 234).is_none());
+        assert!(hub_endpoint(&record, 4567, 1234).is_none());
+        record["csrfToken"] = json!("");
+        assert!(hub_endpoint(&record, 3456, 1234).is_none());
+    }
+
+    #[test]
+    fn exhausted_week_does_not_advertise_an_available_five_hour_window() {
+        let doc = json!({"groups":[{"buckets":[
+            {"bucketId":"gemini-weekly","remainingFraction":0,"resetTime":"2026-12-13T02:32:52Z"},
+            {"bucketId":"gemini-5h","remainingFraction":1,"disabled":true}
+        ]}]});
+        let rows = parse_quota_buckets(&doc);
+        assert_eq!(rows[0].used_percent, Some(100.0));
+        assert!(rows[0].resets_at.is_some());
+        assert_eq!(rows[1].label, "Gemini 5h");
+        assert_eq!(rows[1].value.as_deref(), Some("Inactive"));
+        assert!(rows[1].used_percent.is_none());
+    }
 
     #[test]
     fn real_summary_gives_claude_rows_with_pool_name() {
         let doc: Value = serde_json::from_str(SUMMARY).unwrap();
         let rows = parse_quota_buckets(&doc);
         let labels: Vec<&str> = rows.iter().map(|m| m.label.as_str()).collect();
-        assert_eq!(labels, ["Claude", "Claude Weekly"]);
-        assert_eq!(rows[0].period_ms, Some(FIVE_HOURS_MS));
-        assert_eq!(rows[1].period_ms, Some(ONE_WEEK_MS));
-        assert_eq!(rows[0].detail.as_deref(), Some("Claude and GPT"));
+        assert_eq!(labels, ["Claude & GPT Weekly", "Claude & GPT 5h"]);
+        assert_eq!(rows[0].period_ms, Some(ONE_WEEK_MS));
+        assert_eq!(rows[1].period_ms, Some(FIVE_HOURS_MS));
+    }
+
+    #[test]
+    fn agy_summary_matches_antigravity_panel() {
+        let doc: Value = serde_json::from_str(AGY_SUMMARY).unwrap();
+        let rows = parse_quota_buckets(doc.get("response").unwrap());
+        let labels: Vec<&str> = rows.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, ["Gemini Weekly", "Gemini 5h", "Claude & GPT Weekly", "Claude & GPT 5h"]);
+        assert!(has_gemini_row(&rows));
+        // Fixture holds 85 % / 92 % / 50 % / 100 % left.
+        let left: Vec<i64> =
+            rows.iter().map(|m| (100.0 - m.used_percent.unwrap()).round() as i64).collect();
+        assert_eq!(left, [85, 92, 50, 100]);
+        assert_eq!(rows[0].period_ms, Some(ONE_WEEK_MS));
+        assert!(rows[0].resets_at.is_some());
+        assert!(rows[3].resets_at.is_none());
     }
 
     #[test]
@@ -805,7 +1026,7 @@ mod tests {
         let doc: Value = serde_json::from_str(MODELS).unwrap();
         let rows = gemini_rows(&available_model_entries(&doc));
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].label, "Gemini");
+        assert_eq!(rows[0].label, "Gemini 5h");
         assert!(rows[0].detail.as_deref().unwrap().ends_with(" models"));
         assert!(rows[0].resets_at.is_some());
     }
@@ -848,7 +1069,7 @@ mod tests {
         }});
         let rows = gemini_rows(&available_model_entries(&doc));
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].label, "Gemini");
+        assert_eq!(rows[0].label, "Gemini 5h");
         assert!((rows[0].used_percent.unwrap() - 25.0).abs() < 1e-6);
     }
 

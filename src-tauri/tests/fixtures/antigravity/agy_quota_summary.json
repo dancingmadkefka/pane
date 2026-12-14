@@ -1,0 +1,49 @@
+{
+ "response": {
+  "groups": [
+   {
+    "displayName": "Gemini Models",
+    "description": "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
+    "buckets": [
+     {
+      "bucketId": "gemini-weekly",
+      "displayName": "Weekly Limit Remaining",
+      "description": "You have used some of your weekly limit, it will fully refresh in 6 days, 2 hours.",
+      "window": "weekly",
+      "remainingFraction": 0.8502138,
+      "resetTime": "2026-12-13T02:32:52Z"
+     },
+     {
+      "bucketId": "gemini-5h",
+      "displayName": "Five Hour Limit Remaining",
+      "description": "You have used some of your 5-hour limit, it will fully refresh in 3 hours, 18 minutes.",
+      "window": "5h",
+      "remainingFraction": 0.92320216,
+      "resetTime": "2026-12-07T03:09:31Z"
+     }
+    ]
+   },
+   {
+    "displayName": "Claude and GPT models",
+    "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+    "buckets": [
+     {
+      "bucketId": "3p-weekly",
+      "displayName": "Weekly Limit Remaining",
+      "description": "You have used some of your weekly limit, it will fully refresh in 5 days, 12 hours.",
+      "window": "weekly",
+      "remainingFraction": 0.5,
+      "resetTime": "2026-12-12T11:51:16Z"
+     },
+     {
+      "bucketId": "3p-5h",
+      "displayName": "Five Hour Limit Remaining",
+      "window": "5h",
+      "remainingFraction": 1
+     }
+    ]
+   }
+  ],
+  "description": "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier."
+ }
+}
