@@ -108,8 +108,10 @@ pub(crate) fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
         .parent()
         .ok_or_else(|| "credential file path is missing a directory".to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("create config dir: {e}"))?;
+    // Named after the target so a leftover temp file says what it belonged to.
+    let stem = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = dir.join(format!(
-        "onenewapi.{}.tmp",
+        "{stem}.{}.tmp",
         super::ids::new_id().unwrap_or_else(|_| "tmp".into())
     ));
     let result = write_private_then_replace(path, &tmp, contents);

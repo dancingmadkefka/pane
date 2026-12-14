@@ -492,6 +492,48 @@ select:focus-visible {
   background: #3f3f46;
 }
 
+/* Network access (opt-in LAN share). */
+#lan-share-port {
+  width: 72px;
+}
+
+.lan-share-state.error {
+  color: var(--destructive);
+}
+
+.lan-share-urls {
+  list-style: none;
+  margin: -2px 0 8px;
+  padding: 0;
+}
+
+.lan-share-urls li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+
+.lan-share-urls code {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--foreground);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.lan-share-iface {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.lan-share-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .ona-site {
   background: var(--background);
   border: 1px solid var(--border);

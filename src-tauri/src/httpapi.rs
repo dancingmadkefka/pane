@@ -160,7 +160,9 @@ fn host_ok(host: Option<&str>) -> bool {
     matches!(bare, "127.0.0.1" | "localhost" | "[::1]")
 }
 
-fn route(method: &tiny_http::Method, url: &str) -> (u16, String) {
+/// Shared with the opt-in network listener (lanshare.rs), which calls it
+/// only for the two usage routes after bearer authentication.
+pub(crate) fn route(method: &tiny_http::Method, url: &str) -> (u16, String) {
     let path = url.split('?').next().unwrap_or(url);
     match method {
         tiny_http::Method::Get => {

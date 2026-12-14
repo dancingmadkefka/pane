@@ -2,6 +2,7 @@ mod alerts;
 mod capacity;
 mod httpapi;
 mod i18n;
+mod lanshare;
 mod pricing;
 mod providers;
 mod spend;
@@ -150,6 +151,9 @@ fn config_with_defaults(mut cfg: Value) -> Value {
     // StepFun's plan tier pick — null = "Not set" (Credits row stays an
     // estimate-only text row instead of a bar against a monthly pool).
     obj.entry("stepfunPlanCredits").or_insert(Value::Null);
+    // Opt-in network share of the usage API (lanshare.rs). Off by default.
+    obj.entry("lanShare")
+        .or_insert(json!({ "enabled": false, "port": lanshare::DEFAULT_PORT }));
     cfg
 }
 
@@ -203,6 +207,7 @@ const CONFIG_KEYS: &[&str] = &[
     "reduceAnimations",
     "locale",
     "stepfunPlanCredits",
+    "lanShare",
 ];
 
 static CONFIG_WRITE: Mutex<()> = Mutex::new(());
@@ -215,6 +220,8 @@ fn apply_config_patch(cfg: &mut Value, patch: &Value) {
                 if k == "locale" {
                     let ok = matches!(v.as_str(), Some("auto" | "en" | "zh" | "ru"));
                     target.insert(k.clone(), if ok { v.clone() } else { json!("auto") });
+                } else if k == "lanShare" {
+                    target.insert(k.clone(), lanshare::sanitize(v));
                 } else {
                     target.insert(k.clone(), v.clone());
                 }
@@ -346,6 +353,56 @@ fn apply_tray_locale(app: &tauri::AppHandle, cfg: &Value) {
     if let Some(tray) = app.tray_by_id("tray") {
         let _ = tray.set_menu(Some(menu));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Opt-in network share of the usage API (see lanshare.rs)
+// ---------------------------------------------------------------------------
+
+/// Brings the network listener in line with the saved config and returns
+/// its status. The frontend calls this after saving `lanShare`. Binding and
+/// stopping block briefly, so they run off the async workers.
+#[tauri::command]
+async fn lan_share_apply() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        let share = lanshare::global();
+        share.apply(lanshare::config_from(&config_with_defaults(load_config())));
+        share.status()
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "error": e.to_string() }))
+}
+
+#[tauri::command]
+async fn lan_share_status() -> Value {
+    tauri::async_runtime::spawn_blocking(|| lanshare::global().status())
+        .await
+        .unwrap_or_else(|e| json!({ "error": e.to_string() }))
+}
+
+/// Replaces the token; the old one is refused from the next request on.
+#[tauri::command]
+async fn lan_share_new_token() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let share = lanshare::global();
+        share.rotate_token()?;
+        Ok(share.status())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Puts the token on the clipboard from Rust, so it never passes through
+/// the webview.
+#[tauri::command]
+async fn lan_share_copy_token() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let token = lanshare::global().current_token()?;
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("clipboard: {e}"))?;
+        clipboard.set_text(token).map_err(|e| format!("copy token: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------------------
@@ -3504,7 +3561,11 @@ pub fn run() {
             claude_redeem_credit,
             install_update,
             check_update,
-            hide_popover
+            hide_popover,
+            lan_share_apply,
+            lan_share_status,
+            lan_share_new_token,
+            lan_share_copy_token
         ])
         .setup(|app| {
             spawn_update_checker(app.handle());
@@ -3547,6 +3608,11 @@ pub fn run() {
             }
 
             httpapi::start();
+            // Network share stays off unless the user turned it on.
+            std::thread::spawn(|| {
+                lanshare::global()
+                    .apply(lanshare::config_from(&config_with_defaults(load_config())));
+            });
 
             // The popover webview is put in low-memory mode while hidden,
             // which suspends its refresh timer. Poll from here so quotas
@@ -4109,6 +4175,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn lan_share_defaults_off_and_patches_are_sanitized() {
+        let tmp = TempConfig::new();
+        assert_eq!(
+            crate::config_with_defaults(json!({}))["lanShare"],
+            json!({ "enabled": false, "port": 6737 })
+        );
+        // The loopback API's port is refused; stray fields are dropped.
+        let saved = set_config_in(
+            &tmp.dir,
+            json!({ "lanShare": { "enabled": true, "port": 6736, "token": "smuggled" } }),
+        )
+        .unwrap();
+        assert_eq!(saved["lanShare"], json!({ "enabled": true, "port": 6737 }));
+        let raw = std::fs::read_to_string(tmp.dir.join("config.json")).unwrap();
+        assert!(!raw.contains("smuggled"), "config.json never holds a token");
     }
 
     #[test]

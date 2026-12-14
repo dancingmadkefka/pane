@@ -126,6 +126,20 @@ const en: Dict = {
   "settings.proxyUrl": "Proxy URL",
   "settings.networkNote":
     "When enabled, the proxy handles external provider requests and app update checks and downloads; loopback requests bypass it. Restart the app after changes. Local usage API: http://127.0.0.1:6736/v1/usage",
+  "settings.lanShareHead": "Network access",
+  "settings.lanShare": "Share usage on local network",
+  "settings.lanSharePort": "Port",
+  "settings.lanShareOff": "Off — nothing outside this PC can read your usage.",
+  "settings.lanShareOn": "Listening on port {port}. On your phone, use:",
+  "settings.lanShareNoAddr": "Listening on port {port}, but no network address was found.",
+  "settings.lanShareError": "Couldn't start: {err}",
+  "settings.lanShareCopy": "Copy token",
+  "settings.lanShareRotate": "New token",
+  "settings.lanShareRotateTitle": "Replace the token?",
+  "settings.lanShareRotateBody": "The current token stops working immediately. Devices using it will need the new one.",
+  "settings.lanShareRotated": "New token created — copy it to your devices",
+  "settings.lanSharePortInvalid": "Port must be 1024–65535 and not 6736",
+  "settings.lanShareNote": "Plain HTTP for home network or VPN use only; requests need Authorization: Bearer <token>.",
 
   "settings.apiKeys": "API keys",
   "settings.apiKeysNote":
@@ -540,6 +554,20 @@ const zh: Dict = {
   "settings.proxyUrl": "代理地址",
   "settings.networkNote":
     "启用后，外部服务请求和应用更新检查、下载会使用此代理；回环地址请求不走代理。修改后重启应用生效。本机用量接口：http://127.0.0.1:6736/v1/usage",
+  "settings.lanShareHead": "局域网访问",
+  "settings.lanShare": "在局域网共享用量",
+  "settings.lanSharePort": "端口",
+  "settings.lanShareOff": "已关闭 — 本机以外无法读取你的用量。",
+  "settings.lanShareOn": "正在监听端口 {port}。在手机上使用：",
+  "settings.lanShareNoAddr": "正在监听端口 {port}，但未找到网络地址。",
+  "settings.lanShareError": "无法启动：{err}",
+  "settings.lanShareCopy": "复制令牌",
+  "settings.lanShareRotate": "新令牌",
+  "settings.lanShareRotateTitle": "更换令牌？",
+  "settings.lanShareRotateBody": "当前令牌会立即失效，使用它的设备需要换成新令牌。",
+  "settings.lanShareRotated": "已生成新令牌 — 请复制到你的设备",
+  "settings.lanSharePortInvalid": "端口须在 1024–65535 之间，且不能是 6736",
+  "settings.lanShareNote": "明文 HTTP，仅限家庭网络或 VPN 使用；请求需带 Authorization: Bearer <令牌>。",
 
   "settings.apiKeys": "API 密钥",
   "settings.apiKeysNote":
@@ -915,6 +943,20 @@ const ru: Dict = {
   "settings.proxyUrl": "Адрес прокси",
   "settings.networkNote":
     "При включении прокси используется для запросов к внешним сервисам, проверки и загрузки обновлений; запросы к адресам обратной петли идут напрямую. Изменения вступают в силу после перезапуска приложения. Локальный API статистики: http://127.0.0.1:6736/v1/usage",
+  "settings.lanShareHead": "Доступ по сети",
+  "settings.lanShare": "Открыть статистику в локальной сети",
+  "settings.lanSharePort": "Порт",
+  "settings.lanShareOff": "Выключено — за пределами этого ПК статистику не прочитать.",
+  "settings.lanShareOn": "Слушает порт {port}. На телефоне используйте:",
+  "settings.lanShareNoAddr": "Слушает порт {port}, но сетевой адрес не найден.",
+  "settings.lanShareError": "Не удалось запустить: {err}",
+  "settings.lanShareCopy": "Копировать токен",
+  "settings.lanShareRotate": "Новый токен",
+  "settings.lanShareRotateTitle": "Заменить токен?",
+  "settings.lanShareRotateBody": "Текущий токен сразу перестанет работать. Устройствам, которые его используют, понадобится новый.",
+  "settings.lanShareRotated": "Новый токен создан — скопируйте его на устройства",
+  "settings.lanSharePortInvalid": "Порт: 1024–65535, кроме 6736",
+  "settings.lanShareNote": "Обычный HTTP — только для домашней сети или VPN; запросам нужен заголовок Authorization: Bearer <токен>.",
 
   "settings.apiKeys": "Ключи API",
   "settings.apiKeysNote":

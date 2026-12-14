@@ -197,6 +197,9 @@ interface Layout {
   providers: Record<string, ProviderLayout>;
 }
 
+/** Default port of the opt-in network share (lanshare.rs DEFAULT_PORT). */
+const LAN_SHARE_DEFAULT_PORT = 6737;
+
 interface Config {
   refreshMinutes: number;
   disabled: string[];
@@ -230,6 +233,7 @@ interface Config {
   reduceAnimations: boolean;
   locale: LocalePref;
   stepfunPlanCredits: number | null;
+  lanShare: { enabled: boolean; port: number };
 }
 
 const FRONTEND_CONFIG_KEYS = [
@@ -265,6 +269,7 @@ const FRONTEND_CONFIG_KEYS = [
   "reduceAnimations",
   "locale",
   "stepfunPlanCredits",
+  "lanShare",
 ] as const satisfies readonly (keyof Config)[];
 type _AssertAllConfigKeys = Exclude<keyof Config, (typeof FRONTEND_CONFIG_KEYS)[number]> extends never
   ? true
@@ -450,6 +455,7 @@ let config: Config = {
   glassEffects: true,
   shortcut: "",
   proxy: { enabled: false, url: "" },
+  lanShare: { enabled: false, port: LAN_SHARE_DEFAULT_PORT },
   showTotalSpend: true,
   welcomeDismissed: false,
   lastSeenVersion: "",
@@ -4982,6 +4988,131 @@ function applyLocale(): void {
   if (lastSnapshots.length) renderIfVisible();
   populatePinnedOptions();
   renderBuildInfo();
+  renderLanShare();
+}
+
+// ---------------------------------------------------------------------------
+// Network access (opt-in LAN/VPN share of the usage API, lanshare.rs)
+// ---------------------------------------------------------------------------
+
+interface LanShareStatus {
+  enabled: boolean;
+  port: number;
+  listening: boolean;
+  error: string | null;
+  hasToken: boolean;
+  urls: { url: string; iface: string }[];
+}
+
+let lanShareStatus: LanShareStatus | null = null;
+
+function lanSharePortOk(port: number): boolean {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 && port !== 6736;
+}
+
+/// Status text, phone URLs, and button state. The token itself never
+/// reaches the webview: Copy goes Rust -> clipboard.
+function renderLanShare(): void {
+  const state = document.querySelector<HTMLElement>("#lan-share-state");
+  const list = document.querySelector<HTMLUListElement>("#lan-share-urls");
+  const copy = document.querySelector<HTMLButtonElement>("#lan-share-copy");
+  if (!state || !list) return;
+  const s = lanShareStatus;
+  list.replaceChildren();
+  state.classList.toggle("error", !!s?.error);
+  if (s?.error) {
+    state.textContent = t("settings.lanShareError", { err: s.error });
+  } else if (s?.listening) {
+    state.textContent = t(s.urls.length ? "settings.lanShareOn" : "settings.lanShareNoAddr", {
+      port: s.port,
+    });
+    for (const { url, iface } of s.urls) {
+      const li = document.createElement("li");
+      const code = document.createElement("code");
+      code.textContent = url;
+      li.append(code);
+      if (iface) {
+        const name = document.createElement("span");
+        name.className = "lan-share-iface";
+        name.textContent = iface;
+        li.append(name);
+      }
+      list.append(li);
+    }
+  } else {
+    state.textContent = t("settings.lanShareOff");
+  }
+  if (copy) copy.disabled = !s?.hasToken;
+}
+
+/// `apply` re-reads the saved config in Rust and starts, stops, or rebinds
+/// the listener before reporting; otherwise this only reads the status.
+async function refreshLanShare(apply: boolean): Promise<void> {
+  try {
+    lanShareStatus = await invoke<LanShareStatus>(apply ? "lan_share_apply" : "lan_share_status");
+  } catch (err) {
+    lanShareStatus = {
+      enabled: config.lanShare?.enabled ?? false,
+      port: config.lanShare?.port ?? LAN_SHARE_DEFAULT_PORT,
+      listening: false,
+      error: String(err),
+      hasToken: lanShareStatus?.hasToken ?? false,
+      urls: [],
+    };
+  }
+  renderLanShare();
+}
+
+function initLanShareControls(): void {
+  const enabled = document.querySelector<HTMLInputElement>("#lan-share-enabled")!;
+  const port = document.querySelector<HTMLInputElement>("#lan-share-port")!;
+  const status = () => document.querySelector("#status")!;
+  enabled.checked = config.lanShare?.enabled ?? false;
+  port.value = String(config.lanShare?.port ?? LAN_SHARE_DEFAULT_PORT);
+  const save = async () => {
+    const next = Number(port.value);
+    if (!lanSharePortOk(next)) {
+      port.value = String(config.lanShare?.port ?? LAN_SHARE_DEFAULT_PORT);
+      status().textContent = t("settings.lanSharePortInvalid");
+      return;
+    }
+    try {
+      await patchConfig({ lanShare: { enabled: enabled.checked, port: next } });
+    } catch {
+      return; // patchConfig already reported the failure.
+    }
+    port.value = String(config.lanShare.port);
+    await refreshLanShare(true);
+  };
+  enabled.addEventListener("change", () => void save());
+  port.addEventListener("change", () => void save());
+
+  document.querySelector("#lan-share-copy")!.addEventListener("click", async () => {
+    try {
+      await invoke("lan_share_copy_token");
+      status().textContent = t("footer.copied");
+    } catch (err) {
+      status().textContent = `${err}`;
+    }
+  });
+  document.querySelector("#lan-share-rotate")!.addEventListener("click", async () => {
+    const ok = await appConfirm({
+      title: t("settings.lanShareRotateTitle"),
+      message: t("settings.lanShareRotateBody"),
+      confirmLabel: t("settings.lanShareRotate"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      lanShareStatus = await invoke<LanShareStatus>("lan_share_new_token");
+      renderLanShare();
+      status().textContent = t("settings.lanShareRotated");
+    } catch (err) {
+      status().textContent = `${err}`;
+    }
+  });
+  // Also settles the startup race with setup(): apply is idempotent.
+  void refreshLanShare(true);
 }
 
 async function initSettings(): Promise<void> {
@@ -5143,6 +5274,8 @@ async function initSettings(): Promise<void> {
   proxyEnabled.addEventListener("change", saveProxy);
   proxyUrl.addEventListener("change", saveProxy);
 
+  initLanShareControls();
+
   populatePinnedOptions();
 
   document.querySelector("#reset-all-settings")!.addEventListener("click", () => {
@@ -5195,6 +5328,7 @@ async function resetAllSettings(): Promise<void> {
     glassEffects: true,
     shortcut: "",
     proxy: { enabled: false, url: "" },
+    lanShare: { enabled: false, port: LAN_SHARE_DEFAULT_PORT },
     showTotalSpend: true,
     reduceAnimations: false,
     locale: "auto",
@@ -5207,6 +5341,7 @@ async function resetAllSettings(): Promise<void> {
   applyAppearance();
   applyGlass();
   applyReduceMotion();
+  void refreshLanShare(true);
   document.body.classList.remove("settings-open");
   document.querySelector("#settings-btn")?.classList.remove("active");
   void forceUsageRefreshAttempt(false).then(requestTraySync);
@@ -5246,6 +5381,8 @@ function syncSettingsControls(): void {
   setNum("#shortcut", config.shortcut);
   setCheck("#proxy-enabled", config.proxy?.enabled ?? false);
   setNum("#proxy-url", config.proxy?.url ?? "");
+  setCheck("#lan-share-enabled", config.lanShare?.enabled ?? false);
+  setNum("#lan-share-port", String(config.lanShare?.port ?? LAN_SHARE_DEFAULT_PORT));
   const autostart = document.querySelector<HTMLInputElement>("#autostart");
   if (autostart) autostart.checked = true;
   populatePinnedOptions();
@@ -5313,6 +5450,8 @@ window.addEventListener("DOMContentLoaded", () => {
     document.body.classList.toggle("settings-open", open);
     document.querySelector("#settings-btn")?.classList.toggle("active", open);
     if (open) for (const manager of siteKeyManagers) void manager.load();
+    // Addresses change with Wi-Fi/VPN; re-read them each time Settings opens.
+    if (open) void refreshLanShare(false);
   };
   document.querySelector("#settings-btn")!.addEventListener("click", () => {
     setDrawer(false);

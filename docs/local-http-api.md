@@ -52,7 +52,8 @@ Wire format (compatible with the macOS OpenUsage API):
 ## Security posture
 
 - **Loopback only.** Binds `127.0.0.1` — nothing on your network can
-  reach it.
+  reach it. (The separate, token-protected listener described in
+  [Network access](#network-access-opt-in) is off unless you turn it on.)
 - **Usage numbers only.** Snapshots of what the dashboard shows — never
   credentials, tokens, or keys. One/New API entries use the full snapshot
   id (`onenewapi@<key-id>`) as `providerId` and the card title as
@@ -79,3 +80,51 @@ Wire format (compatible with the macOS OpenUsage API):
   the CLIs' credential files directly — the API adds no new exposure.)
 - If port 6736 is already taken, the API is silently unavailable for that
   session; everything else works normally.
+
+## Network access (opt-in)
+
+For a phone widget on your home network or VPN, Pane can serve the same
+JSON to other devices. It is **off by default**. Turn it on in
+Settings -> Network -> "Share usage on local network" (port `6737` by
+default; any port from 1024 to 65535 except 6736). Changes take effect
+immediately; no restart is needed.
+
+```
+GET http://<this PC's address>:6737/v1/usage
+GET http://<this PC's address>:6737/v1/usage/:id
+Authorization: Bearer <token>
+```
+
+Settings lists one URL for each IPv4 address on this PC (Wi-Fi, Ethernet,
+Tailscale, and so on). "Copy token" puts the token on the clipboard, and
+"New token" replaces it.
+
+- **Bearer token required.** Every request needs
+  `Authorization: Bearer <token>`. Pane compares the token in constant time.
+  A missing or wrong token gets `401 {"error": "unauthorized"}` before any
+  routing, so an unauthenticated client cannot discover the routes. A token
+  in the query string is not accepted.
+- **Two routes only.** Pane accepts only `GET /v1/usage` and
+  `GET /v1/usage/:id`. Any other method returns `405`, and any other path
+  returns `404`. The response is the same JSON as the loopback API.
+- **The token.** It is 32 random bytes from the operating system,
+  hex-encoded (64 characters). It lives in `%APPDATA%\Pane\lan-share-token`,
+  which only your Windows user and SYSTEM can read. It is never stored in
+  `config.json`, written to logs, or sent to the Pane window, because
+  "Copy token" copies it from the Rust side. Pane creates it the first time
+  you turn sharing on. "New token" makes the old token stop working on the
+  next request.
+- **Plain HTTP.** There is no TLS. Anyone who can watch your network traffic
+  can read the usage numbers and the token. Use this only on a network you
+  trust or over a VPN such as Tailscale. Do not forward the port to the
+  internet.
+- **No CORS headers.** As with the loopback API, browsers block cross-origin
+  reads. The `Host` header is not checked, because the bearer token is the
+  guard.
+- **Firewall.** The first time you turn sharing on, Windows may ask whether
+  Pane can accept connections. Allow it on private networks only.
+- **Port in use.** If the port is taken, Settings shows the error and the
+  rest of Pane keeps working. Choose another port, or free the port and
+  toggle sharing again.
+- The loopback API on `127.0.0.1:6736` works the same whether this setting
+  is on or off.

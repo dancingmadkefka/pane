@@ -208,6 +208,23 @@
             update checks and downloads; loopback requests bypass it. Restart the
             app after changes. Local usage API: http://127.0.0.1:6736/v1/usage
           </p>
+          <h4 class="settings-sub" data-i18n="settings.lanShareHead">Network access</h4>
+          <div class="setting-row">
+            <label class="toggle"><input id="lan-share-enabled" type="checkbox" /> <span data-i18n="settings.lanShare">Share usage on local network</span></label>
+          </div>
+          <div class="setting-row">
+            <label for="lan-share-port" data-i18n="settings.lanSharePort">Port</label>
+            <input id="lan-share-port" type="number" min="1024" max="65535" value="6737" />
+          </div>
+          <p id="lan-share-state" class="settings-note lan-share-state" role="status" aria-live="polite"></p>
+          <ul id="lan-share-urls" class="lan-share-urls"></ul>
+          <div class="key-row lan-share-actions">
+            <button id="lan-share-copy" type="button" data-i18n="settings.lanShareCopy">Copy token</button>
+            <button id="lan-share-rotate" type="button" data-i18n="settings.lanShareRotate">New token</button>
+          </div>
+          <p class="settings-note" data-i18n="settings.lanShareNote">
+            Plain HTTP for home network or VPN use only; requests need Authorization: Bearer &lt;token&gt;.
+          </p>
         </div></div>
       </div>
 
