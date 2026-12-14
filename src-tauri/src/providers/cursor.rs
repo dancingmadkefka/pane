@@ -204,6 +204,7 @@ pub async fn fetch_usage_csv() -> Option<String> {
 
 /// OAuth client id Cursor's own dashboard uses for token refreshes
 /// (research credit: robinebers/openusage's Cursor provider).
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite Cursor's credentials; kept for upstream parity.
 const CLIENT_ID: &str = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
 
 /// Access token refreshed via the OAuth endpoint this app run. Kept in
@@ -263,6 +264,7 @@ async fn connect_post(method: &str, token: &str) -> Result<Option<Value>, RpcErr
     }
 }
 
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite Cursor's credentials; kept for upstream parity.
 async fn refresh_access_token(refresh: &str) -> Option<String> {
     let resp = http()
         .post("https://api2.cursor.sh/oauth/token")
@@ -455,7 +457,7 @@ async fn fetch() -> Result<Snapshot, String> {
 
     // Prefer a token we refreshed ourselves this run; the stored one may
     // be stale if Cursor hasn't been opened in a while.
-    let mut token = refreshed_token()
+    let token = refreshed_token()
         .lock()
         .ok()
         .and_then(|t| t.clone())
@@ -479,7 +481,7 @@ async fn fetch() -> Result<Snapshot, String> {
     // keeps answering. The dashboard's REST usage-summary carries the same
     // plan figures (what upstream OpenUsage reads for Enterprise), so it
     // is tried first: the card stays live rather than stale.
-    let mut usage = match connect_post("GetCurrentPeriodUsage", &token).await {
+    let usage = match connect_post("GetCurrentPeriodUsage", &token).await {
         Ok(u) => u,
         Err(e) => {
             if !matches!(e, RpcError::Transport(_)) {

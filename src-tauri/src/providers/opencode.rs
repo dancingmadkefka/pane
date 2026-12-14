@@ -744,8 +744,10 @@ fn message_cost_event(time_created: i64, data: &str) -> Option<(f64, f64, f64, S
 pub struct MessageRow {
     pub ts: f64,
     pub cost: f64,
+    #[allow(dead_code)] // Parsed for upstream parity; the quota card reads only ts/cost/provider.
     pub tokens: f64,
     pub provider: String,
+    #[allow(dead_code)] // Parsed for upstream parity; the quota card reads only ts/cost/provider.
     pub model: String,
 }
 

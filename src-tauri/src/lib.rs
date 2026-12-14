@@ -3147,6 +3147,7 @@ fn updater_endpoint_strings(version: &str) -> [String; 2] {
     ]
 }
 
+#[allow(dead_code)] // Severed: this install is pinned (see live_update_check); kept for upstream parity.
 fn build_updater(app: &tauri::AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
     build_updater_with(app, Some(std::time::Duration::from_secs(30)))
 }

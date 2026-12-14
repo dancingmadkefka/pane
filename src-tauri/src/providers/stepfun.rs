@@ -58,6 +58,7 @@ pub fn default_identity() -> Option<String> {
 /// answer the callers interpret themselves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Try {
+    #[cfg_attr(not(test), allow(dead_code))] // try_urls returns a 2xx directly; only pick_outcome tests build this.
     Ok,
     Status(u16),
     Transport,

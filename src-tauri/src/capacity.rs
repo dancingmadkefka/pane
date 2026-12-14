@@ -408,6 +408,7 @@ pub fn identity_tag(id: &str, family: &str) -> Option<String> {
 /// An unreadable identity falls back to the bare id: a transient
 /// failure mustn't orphan the ledger mid-session. Switching back to an
 /// earlier account restores ITS ledger naturally.
+#[cfg_attr(not(test), allow(dead_code))] // Only its tests call it; live code keys ledgers via ledger_key_for.
 fn ledger_key_from(id: &str, identity: Option<&str>) -> String {
     match identity_tag_of(id, identity) {
         Some(tag) => format!("{id}|{tag}"),

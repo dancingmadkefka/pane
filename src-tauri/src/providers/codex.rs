@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 // Codex CLI's public OAuth client id.
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite the CLI's credentials; kept for upstream parity.
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const ID: &str = "codex";
 const NAME: &str = "Codex";
@@ -207,7 +208,7 @@ async fn load_access(dir: &std::path::Path) -> Result<Access, String> {
         .cloned()
         .ok_or("auth.json has no OAuth tokens (signed in with an API key instead?)")?;
 
-    let mut access = tokens
+    let access = tokens
         .get("access_token")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -610,6 +611,7 @@ fn scoped_id_charset(raw: &str) -> bool {
     !raw.is_empty() && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite the CLI's credentials; kept for upstream parity.
 fn is_regular_file(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path)
         .ok()
@@ -622,8 +624,10 @@ fn is_regular_file(path: &std::path::Path) -> bool {
 /// through), a fresh tmp is created with create_new and owner-locked, and it
 /// stays staged until commit so nothing can be planted in the gap. Drop
 /// removes the tmp when the refresh never lands.
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite the CLI's credentials; kept for upstream parity.
 struct StagedTmp(std::path::PathBuf);
 
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite the CLI's credentials; kept for upstream parity.
 impl StagedTmp {
     fn write(&self, contents: &str) -> std::io::Result<()> {
         std::fs::write(&self.0, contents)
@@ -641,6 +645,7 @@ impl Drop for StagedTmp {
     }
 }
 
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite the CLI's credentials; kept for upstream parity.
 fn stage_credentials_tmp(path: &std::path::Path) -> Option<StagedTmp> {
     if !is_regular_file(path) {
         return None;
@@ -662,6 +667,7 @@ fn stage_credentials_tmp(path: &std::path::Path) -> Option<StagedTmp> {
 /// Keep a copy of the CLI's own file before touching it, so a bad write can
 /// never cost the user their login. A planted symlink at the backup path is
 /// unlinked first — never write through it.
+#[allow(dead_code)] // Severed: Pane must never refresh or rewrite the CLI's credentials; kept for upstream parity.
 fn backup_credentials(path: &std::path::Path) {
     let bak = path.with_extension("json.pane-bak");
     if std::fs::symlink_metadata(&bak)
