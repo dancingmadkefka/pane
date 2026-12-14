@@ -1482,6 +1482,27 @@ fn card_is_disabled(id: &str, disabled: &[String]) -> bool {
     is_managed_key_card(id) && disabled.iter().any(|d| d == &family_of(id))
 }
 
+// Saving a replacement key in Pane clears the cooldown immediately.
+// An externally updated OpenCode key is picked up on the next retry.
+fn default_retry_ms(id: &str, error: &str) -> i64 {
+    if id == "openrouter" && error.starts_with(providers::openrouter::REJECTED_KEY) {
+        15 * 60_000
+    } else if error.contains("429") {
+        300_000
+    } else {
+        60_000
+    }
+}
+
+#[test]
+fn only_rejected_openrouter_keys_get_the_longer_cooldown() {
+    let rejected = providers::openrouter::REJECTED_KEY;
+    assert_eq!(default_retry_ms("openrouter", rejected), 900_000);
+    assert_eq!(default_retry_ms("openrouter", "network error"), 60_000);
+    assert_eq!(default_retry_ms("openrouter", "HTTP 429"), 300_000);
+    assert_eq!(default_retry_ms("other", rejected), 60_000);
+}
+
 // Owned id/name so dynamically discovered account cards (claude@<hash>)
 // can ride the same guard as the static providers under a 'static spawn.
 async fn guarded<F>(id: String, name: String, fut: F) -> providers::Snapshot
@@ -1535,7 +1556,7 @@ where
                     .ok()
             })
             .map(|s| (s * 1000).min(6 * 3_600_000));
-        let bench_ms = retry_after_ms.unwrap_or(if rate_limited { 300_000 } else { 60_000 });
+        let bench_ms = retry_after_ms.unwrap_or_else(|| default_retry_ms(id, &err));
         map.insert(
             id.to_string(),
             FailState {

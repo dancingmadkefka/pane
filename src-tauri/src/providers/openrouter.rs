@@ -3,6 +3,7 @@ use serde_json::Value;
 
 const ID: &str = "openrouter";
 const NAME: &str = "OpenRouter";
+pub(crate) const REJECTED_KEY: &str = "OpenRouter rejected";
 
 pub async fn snapshot() -> Snapshot {
     match fetch().await {
@@ -41,7 +42,7 @@ async fn fetch() -> Result<Snapshot, String> {
     let credits_resp = credits_resp.map_err(|e| format!("credits request: {e}"))?;
     if credits_resp.status().as_u16() == 401 {
         return Err(format!(
-            "{source} was rejected — paste a fresh key in Settings"
+            "{REJECTED_KEY} {source}. Add a valid key in Settings."
         ));
     }
     if !credits_resp.status().is_success() {
@@ -53,15 +54,10 @@ async fn fetch() -> Result<Snapshot, String> {
     let mut metrics = Vec::new();
     let total = data.get("total_credits").and_then(Value::as_f64);
     let used = data.get("total_usage").and_then(Value::as_f64);
+    // Both totals are lifetime sums (all credit ever bought, all ever spent),
+    // so a used/total meter reads like a draining quota. Show only what's left.
     if let (Some(total), Some(used)) = (total, used) {
-        metrics.push(Metric::text("Balance", format!("${:.2}", (total - used).max(0.0))));
-        if total > 0.0 {
-            metrics.push(Metric::progress(
-                "Credits",
-                used / total * 100.0,
-                Some(format!("${used:.2} of ${total:.2} used")),
-            ));
-        }
+        metrics.push(balance_metric(total, used));
     }
 
     let mut plan = None;
@@ -92,4 +88,22 @@ async fn fetch() -> Result<Snapshot, String> {
         return Err("no credit data in response".into());
     }
     Ok(Snapshot::ok(ID, NAME, plan, metrics))
+}
+
+fn balance_metric(total: f64, used: f64) -> Metric {
+    Metric::text("Balance", format!("${:.2} left", (total - used).max(0.0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn balance_shows_whats_left_of_lifetime_credit() {
+        let m = serde_json::to_value(balance_metric(70.0, 60.91)).unwrap();
+        assert_eq!(m["label"], "Balance");
+        assert_eq!(m["value"], "$9.09 left");
+        let overdrawn = serde_json::to_value(balance_metric(5.0, 6.0)).unwrap();
+        assert_eq!(overdrawn["value"], "$0.00 left");
+    }
 }

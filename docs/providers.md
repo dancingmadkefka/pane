@@ -231,7 +231,8 @@ Ground rules that apply to every provider:
 
 - **Reads:** pasted key, `OPENROUTER_API_KEY`, or the key OpenCode stores.
 - **Calls:** `openrouter.ai/api/v1/credits` and `/key`.
-- **Shows:** balance, credits meter, key limit.
+- **Shows:** balance left (lifetime credit minus lifetime spend) and, when
+  the key has a spending cap, a key-limit meter.
 
 ## Z.ai (GLM Coding Plan)
 
