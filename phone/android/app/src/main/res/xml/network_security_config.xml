@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The only server this app talks to is the Pane usage endpoint the user enters at runtime:
+    a plain-HTTP listener on their own PC, reached over the LAN or a VPN. Its host is not known
+    at build time, so cleartext cannot be scoped to a domain list. The app contacts nothing else.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>

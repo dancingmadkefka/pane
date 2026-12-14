@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pane</string>
+    <string name="widget_name">Pane usage</string>
+    <string name="widget_description">Usage limits from the Pane tray on the PC</string>
+    <string name="refresh">Refresh</string>
+    <string name="flip">Switch between used and remaining</string>
+    <string name="open_to_connect">Open Pane to connect</string>
+
+    <string name="connection_title">Connection</string>
+    <string name="connection_help">On the PC, turn on Pane → Settings → Share usage on local network, then copy the address and token here.</string>
+    <string name="urls_label">Addresses</string>
+    <string name="urls_hint">192.0.2.10:6737\n100.64.0.10:6737</string>
+    <string name="urls_help">One per line, tried in order. The port and /v1/usage are added if left out.</string>
+    <string name="token_label">Token</string>
+    <string name="save">Save</string>
+    <string name="add_widget">Add widget to home screen</string>
+    <string name="status_not_connected">Not connected yet.</string>
+    <string name="status_incomplete">Enter at least one address and the token.</string>
+    <string name="status_invalid_url">Not an address: %1$s</string>
+    <string name="status_checking">Checking…</string>
+    <string name="status_connected">Connected via %1$s · updated %2$s</string>
+</resources>
