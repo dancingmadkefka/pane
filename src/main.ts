@@ -1045,7 +1045,6 @@ function saveLayout(syncTray = true): void {
 // ---------------------------------------------------------------------------
 
 interface Pace {
-  cls: string;
   note: string;
   noteClass: string;
   title: string;
@@ -1055,15 +1054,15 @@ interface Pace {
 function computePace(m: Metric): Pace {
   const used = clampPercent(m.used_percent ?? 0);
   const left = 100 - used;
-  const none: Pace = { cls: "", note: "", noteClass: "", title: "", tick: null };
+  const none: Pace = { note: "", noteClass: "", title: "", tick: null };
 
   if (left < 0.5) {
-    return { cls: "low", note: t("pace.limitReached"), noteClass: "danger", title: t("pace.limitReachedTitle"), tick: null };
+    return { note: t("pace.limitReached"), noteClass: "danger", title: t("pace.limitReachedTitle"), tick: null };
   }
 
   const byLevel = (): Pace => {
-    if (left <= 10) return { ...none, cls: "low", title: t("card.pctLeft", { n: Math.round(left) }) };
-    if (used >= 80) return { ...none, cls: "warn", title: t("card.pctUsed", { n: Math.round(used) }) };
+    if (left <= 10) return { ...none, title: t("card.pctLeft", { n: Math.round(left) }) };
+    if (used >= 80) return { ...none, title: t("card.pctUsed", { n: Math.round(used) }) };
     return none;
   };
   if (!m.resets_at || !m.period_ms) return byLevel();
@@ -1088,15 +1087,14 @@ function computePace(m: Metric): Pace {
       const when = config.resetExact
         ? t("pace.limitAt", { when: fmtExact(runOutAt) })
         : t("pace.limitIn", { time: fmtDuration(runOutAt - now) });
-      return { cls: "low", note: `🔥 ${when}`, noteClass: "danger", title: t("pace.overReset", { n: over }), tick };
+      return { note: `🔥 ${when}`, noteClass: "danger", title: t("pace.overReset", { n: over }), tick };
     }
-    return { cls: "low", note: "🔥", noteClass: "danger", title: t("pace.fullReset"), tick };
+    return { note: "🔥", noteClass: "danger", title: t("pace.fullReset"), tick };
   }
 
   const spare = Math.max(1, Math.round(100 - projected));
   if (projected >= 90) {
     return {
-      cls: "warn",
       note: t("pace.spare", { n: spare }),
       noteClass: "warn",
       title: t("pace.usedReset", { n: Math.round(projected) }),
@@ -1104,7 +1102,6 @@ function computePace(m: Metric): Pace {
     };
   }
   return {
-    cls: "",
     note: config.pacingAlways ? t("pace.leftReset", { n: spare }) : "",
     noteClass: "",
     title: t("pace.leftReset", { n: spare }),
@@ -1155,11 +1152,14 @@ function renderMetric(m: Metric, providerId: string): string {
     const used = expired ? 100 : clampPercent(m.used_percent);
     const left = Math.round(100 - used);
     const pace: Pace = expired
-      ? { cls: "low", note: "", noteClass: "", title: "", tick: null }
+      ? { note: "", noteClass: "", title: "", tick: null }
       : computePace(m);
+    // The bar and the even-pace marker share the selected unit.
+    const shown = config.showUsed || expired ? used : 100 - used;
+    const level = used >= 90 ? "low" : used >= 80 ? "warn" : "";
     const tick =
       pace.tick !== null && pace.tick > 1 && pace.tick < 99
-        ? `<span class="tick" style="left:${pace.tick}%"></span>`
+        ? `<span class="tick" style="left:${config.showUsed ? pace.tick : 100 - pace.tick}%"></span>`
         : "";
     const note = pace.note
       ? `<span class="pace-note ${pace.noteClass}" title="${escapeHtml(pace.title)}">${escapeHtml(pace.note)}</span>`
@@ -1187,7 +1187,7 @@ function renderMetric(m: Metric, providerId: string): string {
       const countdown = remain < 60_000 ? t("card.expiresSoon") : t("card.expiresIn", { time: fmtDuration(remain) });
       const exact = t("card.expires", { when: fmtExact(m.resets_at) });
       const [text, alt] = config.resetExact ? [exact, countdown] : [countdown, exact];
-      resetHtml = `<span class="clickable" data-flip="reset" title="${escapeHtml(alt)}">${escapeHtml(text)}</span>`;
+      resetHtml = `<span class="clickable" tabindex="0" role="button" data-flip="reset" title="${escapeHtml(alt)}">${escapeHtml(text)}</span>`;
     } else if (m.resets_at !== null && m.resets_at > Date.now()) {
       // A rolling session window (≤6h period) that is still full-length
       // hasn't begun — its clock starts on the first message, so a
@@ -1207,7 +1207,7 @@ function renderMetric(m: Metric, providerId: string): string {
         const countdown = remain < 60_000 ? t("card.resetsSoon") : t("card.resetsIn", { time: fmtDuration(remain) });
         const exact = t("card.resetsAt", { when: fmtExact(m.resets_at) });
         const [text, alt] = config.resetExact ? [exact, countdown] : [countdown, exact];
-        resetHtml = `<span class="clickable" data-flip="reset" title="${escapeHtml(alt)}">${escapeHtml(text)}</span>`;
+        resetHtml = `<span class="clickable" tabindex="0" role="button" data-flip="reset" title="${escapeHtml(alt)}">${escapeHtml(text)}</span>`;
       }
     }
     const detailHtml = [
@@ -1215,19 +1215,16 @@ function renderMetric(m: Metric, providerId: string): string {
       resetHtml,
     ].filter(Boolean).join(" · ");
     return `
-      <div class="metric">
+      <div class="metric" data-meter="${escapeHtml(m.label)}">
         <div class="metric-head">
           <span class="metric-label">${escapeHtml(displayMetricLabel(m.label))}</span>
-          ${note}
+          <button type="button" class="left-val clickable ${level}" data-flip="usage" title="${escapeHtml(headlineAlt)}">${headline}</button>
         </div>
-        <div class="bar" title="${escapeHtml(pace.title)}">
-          <div class="fill ${pace.cls}" style="width:${used}%"></div>
+        <div class="bar${used >= 99.5 ? " depleted" : ""}" role="meter" aria-label="${escapeHtml(displayMetricLabel(m.label))}" aria-valuenow="${Math.round(shown)}" aria-valuetext="${escapeHtml(headline)}" aria-valuemin="0" aria-valuemax="100" title="${escapeHtml(pace.title)}">
+          <div class="fill ${level}" style="width:${shown}%"></div>
           ${tick}
         </div>
-        <div class="metric-foot">
-          <span class="left-val clickable" data-flip="usage" title="${escapeHtml(headlineAlt)}">${headline}</span>
-          <span class="detail">${detailHtml}</span>
-        </div>
+        ${note || detailHtml ? `<div class="metric-foot">${note}<span class="detail">${detailHtml}</span></div>` : ""}
       </div>`;
   }
   // One row for all banked reset credits — count plus a severity dot off
@@ -1426,7 +1423,7 @@ function renderCard(s: Snapshot): string {
       if (onDemandHtml.trim()) {
         const anim = L.expanded && animateExpandId === s.id ? " anim" : "";
         caret = `
-        <button class="card-caret${L.expanded ? " expanded" : ""}" data-caret="${escapeHtml(s.id)}" title="${L.expanded ? t("card.showLess") : t("card.showMore")}"><svg class="caret-svg" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="card-caret${L.expanded ? " expanded" : ""}" data-caret="${escapeHtml(s.id)}" aria-expanded="${L.expanded}" title="${L.expanded ? t("card.showLess") : t("card.showMore")}"><svg class="caret-svg" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         ${L.expanded ? `<div class="on-demand${anim}">${onDemandHtml}</div>` : ""}`;
       }
     }
@@ -1455,7 +1452,7 @@ function renderCard(s: Snapshot): string {
       : "";
   const planChip = config.minimal ? "" : plan;
   return `
-    <article class="provider${muted}" data-provider="${escapeHtml(s.id)}">
+    <article class="provider${muted}" data-state="${s.stale ? "stale" : escapeHtml(s.status)}" data-provider="${escapeHtml(s.id)}">
       <div class="provider-head">
         <span class="provider-icon drag-handle" title="${escapeHtml(t("card.drag"))}">${icon || '<span class="grip-glyph">⠿</span>'}</span>
         <span class="provider-name">${providerNameHtml(s.name)}</span>
@@ -1488,7 +1485,7 @@ function orderedSnapshots(): Snapshot[] {
 // spenders stay thin slivers instead of ballooning to a round-cap dot.
 const TAU = Math.PI * 2;
 const DONUT_OUT = 44; // outer radius
-const DONUT_IN = 30; // inner radius — 14 thick, centered on r=37
+const DONUT_IN = 33; // room for wide totals
 const DONUT_PAD = 2.2 / 37; // angular gap between neighbors (~2px mid-ring)
 const DONUT_MIN = 0.07; // slimmest visible sliver (~2.6px mid-ring)
 
@@ -1688,7 +1685,7 @@ function legendHtml(entries: DonutEntry[]): string {
       (e) => `
         <div class="legend-row" data-pid="${escapeHtml(e.s.id)}"${e.parts ? ` title="${escapeHtml(othersBreakdown(e))}"` : ""}>
           <span class="dot" style="background:${spendColor(e.s.id)}"></span>
-          <span class="legend-name">${escapeHtml(e.s.name)}</span>
+          <span class="legend-name" title="${escapeHtml(e.s.name)}">${escapeHtml(e.s.name)}</span>
           <span class="legend-val">${fmtSpendVal(e.w)}</span>
         </div>`,
     )
@@ -1752,7 +1749,9 @@ function switchSpendTab(tab: SpendTab): void {
   const legend = card.querySelector(".legend");
   if (legend) legend.innerHTML = legendHtml(entries);
   card.querySelectorAll(".tab").forEach((t) => {
-    t.classList.toggle("active", t.getAttribute("data-tab") === tab);
+    const selected = t.getAttribute("data-tab") === tab;
+    t.classList.toggle("active", selected);
+    t.setAttribute("aria-pressed", String(selected));
   });
   const wrap = card.querySelector<HTMLElement>(".donut-wrap");
   if (wrap) {
@@ -1761,6 +1760,11 @@ function switchSpendTab(tab: SpendTab): void {
       next: t(`spend.metric.${nextSpendMetric(false)}`),
     });
   }
+}
+
+function spendTitle(): string {
+  return t(config.spendMetric === "tokens" ? "spend.tokenTitle" :
+    config.spendMetric === "mtok" ? "spend.rateTitle" : "spend.title");
 }
 
 function renderTotalSpend(): string {
@@ -1773,7 +1777,7 @@ function renderTotalSpend(): string {
     return `
       <article class="provider total-spend">
         <div class="provider-head">
-          <span class="provider-name">${escapeHtml(t("spend.title"))}</span>
+          <span class="provider-name">${escapeHtml(spendTitle())}</span>
         </div>
         <div class="card-panel"><p class="placeholder" style="margin:4px 0">${note}</p></div>
       </article>`;
@@ -1795,7 +1799,7 @@ function renderTotalSpend(): string {
   const legend = legendHtml(entries);
 
   const tab = (id: SpendTab, label: string) =>
-    `<button class="tab${spendTab === id ? " active" : ""}" data-tab="${id}">${label}</button>`;
+    `<button class="tab${spendTab === id ? " active" : ""}" aria-pressed="${spendTab === id}" data-tab="${id}">${label}</button>`;
 
   const center = spendCenter(entries);
   const exact = t("spend.clickTip", {
@@ -1806,7 +1810,7 @@ function renderTotalSpend(): string {
   // center — so the card doesn't collapse to bare text between periods.
   const body = entries.length
     ? `
-      <div class="donut-wrap" title="${escapeHtml(exact)}">
+      <div class="donut-wrap" tabindex="0" role="button" title="${escapeHtml(exact)}">
         <svg width="96" height="96" viewBox="0 0 96 96">
           ${segments}
           <text class="donut-total" x="48" y="50" text-anchor="middle" font-size="14" font-weight="600">${center.primary}</text>
@@ -1815,7 +1819,7 @@ function renderTotalSpend(): string {
         <div class="legend">${legend}</div>
       </div>`
     : `
-      <div class="donut-wrap donut-empty" title="${escapeHtml(t("spend.emptyPeriodTip"))}">
+      <div class="donut-wrap donut-empty" tabindex="0" role="button" title="${escapeHtml(t("spend.emptyPeriodTip"))}">
         <svg width="96" height="96" viewBox="0 0 96 96">
           <path class="seg donut-zero" data-full="1" fill-rule="evenodd" d="${sectorPath(0, TAU)}"/>
           <text class="donut-total" x="48" y="50" text-anchor="middle" font-size="14" font-weight="600">${center.primary}</text>
@@ -1828,7 +1832,7 @@ function renderTotalSpend(): string {
   return `
     <article class="provider total-spend">
       <div class="provider-head">
-        <span class="provider-name">${escapeHtml(t("spend.title"))}</span>
+        <span class="provider-name">${escapeHtml(spendTitle())}</span>
         <span class="info" title="${escapeHtml(t("spend.info", { names: contributors }))}">&#9432;</span>
         <span class="spacer"></span>
         <button class="share-btn" data-share="__total__" title="${escapeHtml(t("card.share"))}">⧉</button>
@@ -2584,8 +2588,11 @@ function applyAppearance(): void {
   if (minimal) minimal.checked = config.minimal === true;
   const btn = document.querySelector<HTMLElement>("#theme-btn");
   if (btn) {
-    btn.textContent = mode === "light" ? "☾" : "☀";
+    btn.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${mode === "light"
+      ? '<path d="M20.5 14A9 9 0 0 1 10 3.5 8.7 8.7 0 1 0 20.5 14Z"/>'
+      : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'}</svg>`;
     btn.title = mode === "light" ? t("sidebar.themeToDark") : t("sidebar.themeToLight");
+    btn.setAttribute("aria-label", btn.title);
     delete btn.dataset.tip;
   }
 }
@@ -2720,7 +2727,7 @@ function renderCustomize(): string {
         <article class="provider customize-block${enabled ? "" : " muted"}${open ? " open" : ""}" data-cust-provider="${escapeHtml(id)}" draggable="true">
           <div class="provider-head">
             <span class="grip" title="${escapeHtml(t("customize.dragProviders"))}">⠿</span>
-            <button class="cust-expand" data-cust-expand="${escapeHtml(id)}" title="${open ? t("customize.collapse") : t("customize.expand")}">
+            <button class="cust-expand" aria-expanded="${open}" aria-label="${escapeHtml(name)}" data-cust-expand="${escapeHtml(id)}" title="${open ? t("customize.collapse") : t("customize.expand")}">
               <span class="provider-name">${escapeHtml(name)}</span>
               <span class="chev">⌄</span>
             </button>
@@ -2790,7 +2797,7 @@ function setDrawer(open: boolean): void {
 }
 
 // ---------------------------------------------------------------------------
-// Navigation trail: a slim rail of ticks — one per card — that shows where
+// Navigation trail: provider buttons — one per card — that shows where
 // you are in the scroll and jumps to a card on click.
 // ---------------------------------------------------------------------------
 
@@ -2801,6 +2808,8 @@ function trailCards(): HTMLElement[] {
 function rebuildTrail(): void {
   const trail = document.querySelector<HTMLElement>("#trail")!;
   const cards = trailCards();
+  const families = cards.map(card => providerFamily(card.dataset.provider ?? ""));
+  const scrollTop = trail.scrollTop;
   if (cards.length < 2) {
     trail.innerHTML = "";
     trail.hidden = true;
@@ -2810,49 +2819,21 @@ function rebuildTrail(): void {
   trail.innerHTML = cards
     .map((card, i) => {
       const name = card.querySelector(".provider-name")?.textContent ?? `Card ${i + 1}`;
-      return `<button class="trail-tick" data-trail="${i}" title="${escapeHtml(name)}"></button>`;
+      const icon = card.querySelector(".provider-icon svg")?.outerHTML ??
+        (card.classList.contains("total-spend")
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3a9 9 0 1 0 11 11H10Z"/><path d="M14 3v7h7a9 9 0 0 0-7-7Z"/></svg>'
+          : escapeHtml(name.slice(0, 1)));
+      const siblings = families.filter(f => f === families[i]).length;
+      const number = siblings > 1 && families[i]
+        ? `<small>${families.slice(0, i + 1).filter(f => f === families[i]).length}</small>` : "";
+      return `<button class="trail-tick" data-state="${escapeHtml(card.dataset.state ?? "")}" data-trail="${i}" aria-label="${escapeHtml(name)}" title="${escapeHtml(name)}">${icon}${number}</button>`;
     })
     .join("");
-  // Minimap feel: tick width follows the card's height, like Codex's rail.
-  const ticks = trail.querySelectorAll<HTMLElement>(".trail-tick");
-  ticks.forEach((tick, i) => {
-    const h = cards[i]?.offsetHeight ?? 80;
-    tick.style.width = `${Math.max(7, Math.min(16, Math.round(5 + h / 45)))}px`;
-  });
+  trail.scrollTop = scrollTop;
   updateTrailActive();
 }
 
-/// Codex-style magnetic rail: ticks near the cursor stretch and brighten
-/// with a smooth falloff; everything settles back when the mouse leaves.
-function setupTrailFisheye(): void {
-  const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
-  let raf = 0;
-
-  const reset = () => {
-    cancelAnimationFrame(raf);
-    document.querySelectorAll<HTMLElement>("#trail .trail-tick").forEach((t) => {
-      t.style.transform = "";
-      t.style.background = "";
-    });
-  };
-
-  sidebar.addEventListener("mousemove", (e) => {
-    const y = e.clientY;
-    cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => {
-      document.querySelectorAll<HTMLElement>("#trail .trail-tick").forEach((tick) => {
-        const r = tick.getBoundingClientRect();
-        const d = Math.abs(y - (r.top + r.height / 2));
-        const g = Math.exp(-(d * d) / (2 * 26 * 26)); // gaussian falloff, σ≈26px
-        const active = tick.classList.contains("active");
-        tick.style.transform = `scaleX(${(1 + 0.9 * g).toFixed(3)})`;
-        const mix = Math.round(Math.max(g * 85, active ? 100 : 12));
-        tick.style.background = `color-mix(in srgb, var(--foreground) ${mix}%, var(--border))`;
-      });
-    });
-  });
-  sidebar.addEventListener("mouseleave", reset);
-}
+let trailTarget: HTMLElement | undefined;
 
 function updateTrailActive(): void {
   const providersEl = document.querySelector<HTMLElement>("#providers")!;
@@ -2865,11 +2846,20 @@ function updateTrailActive(): void {
   }
   // Bottom of the list: light up the last tick even if a tall card above
   // still owns the anchor line.
-  if (providersEl.scrollTop + providersEl.clientHeight >= providersEl.scrollHeight - 4) {
+  if (providersEl.scrollTop > 0 && providersEl.scrollTop + providersEl.clientHeight >= providersEl.scrollHeight - 4) {
     active = cards.length - 1;
   }
+  if (trailTarget) {
+    const index = cards.indexOf(trailTarget);
+    if (index >= 0) active = index;
+    else trailTarget = undefined;
+  }
   document.querySelectorAll<HTMLElement>("#trail .trail-tick").forEach((tick, i) => {
-    tick.classList.toggle("active", i === active);
+    if (tick.classList.toggle("active", i === active)) {
+      tick.setAttribute("aria-current", "location");
+    } else {
+      tick.removeAttribute("aria-current");
+    }
   });
 }
 
@@ -3980,6 +3970,7 @@ function handleCustomizeClick(target: HTMLElement): boolean {
       custExpanded.add(id);
     }
     // Toggle in place so the accordion animates instead of re-rendering.
+    expand.setAttribute("aria-expanded", String(custExpanded.has(id)));
     expand.closest(".customize-block")?.classList.toggle("open", custExpanded.has(id));
     return true;
   }
@@ -5269,7 +5260,7 @@ function syncSettingsControls(): void {
 
 window.addEventListener("DOMContentLoaded", () => {
   const appLogo = document.querySelector<HTMLElement>("#app-logo")!;
-  appLogo.innerHTML = `<img src="${paneLogo}" alt="Pane" />`;
+  appLogo.innerHTML = `<img src="${paneLogo}" alt="" />`;
   // Party mode, the easy way: triple-click the logo. (The Konami code
   // still works, for the culture.)
   let logoClicks = 0;
@@ -5284,7 +5275,6 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
   document.querySelector("#theme-btn")!.addEventListener("click", toggleTheme);
-  setupTrailFisheye();
   setupTooltips();
   // No lens init here: applyGlass() (via initSettings, after the saved
   // config arrives) owns it — a fixed timer raced the config load and
@@ -5360,6 +5350,13 @@ window.addEventListener("DOMContentLoaded", () => {
     void patchConfig({ spendMetric: config.spendMetric });
     renderAll();
   };
+  providersEl.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>('.donut-wrap, [data-flip="reset"]');
+    if (!el) return;
+    e.preventDefault();
+    el.click();
+  });
   providersEl.addEventListener("contextmenu", (e) => {
     if ((e.target as Element).closest?.(".donut-wrap")) {
       e.preventDefault();
@@ -5426,7 +5423,7 @@ window.addEventListener("DOMContentLoaded", () => {
     L.providerOrder = [...domIds, ...L.providerOrder.filter((id) => !domIds.includes(id))];
     void patchConfig({ layout: L });
     requestTraySync();
-    updateTrailActive();
+    rebuildTrail();
   };
   providersEl.addEventListener("drop", (e) => {
     e.preventDefault();
@@ -5548,10 +5545,15 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   rsPop.addEventListener("click", (e) => resetsPopover.click(e.target as HTMLElement));
 
+  for (const event of ["wheel", "pointerdown", "keydown", "touchstart"]) {
+    providersEl.addEventListener(event, () => { trailTarget = undefined; }, { passive: true });
+  }
   document.querySelector("#trail")!.addEventListener("click", (e) => {
     const tick = (e.target as HTMLElement).closest<HTMLElement>("[data-trail]");
     if (!tick) return;
     const card = trailCards()[Number(tick.dataset.trail)];
+    trailTarget = card;
+    updateTrailActive();
     card?.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
   });
 
@@ -5609,6 +5611,7 @@ window.addEventListener("DOMContentLoaded", () => {
       renderAll();
       populatePinnedOptions();
     }
+    trailTarget = undefined;
     providersEl.scrollTop = 0;
     updateTrailActive();
     if (lastSnapshots.length && !customizeOpen) playReveal();
@@ -5627,9 +5630,25 @@ window.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Countdown texts ("Resets in 3h 41m") tick every 30 s — but only for
-  // eyes that can see them; hidden ticks fold into the deferred render.
+  // Update only time-dependent meters. Leave the chart, controls, scroll
+  // position and open drawers alone while the user reads them.
   setInterval(() => {
-    if (lastSnapshots.length && !customizeOpen) renderIfVisible();
+    if (!popoverOpen || document.hidden) {
+      if (lastSnapshots.length) pendingRender = true;
+      return;
+    }
+    if (customizeOpen || document.body.classList.contains("settings-open")) return;
+    for (const card of document.querySelectorAll<HTMLElement>("#providers [data-provider]")) {
+      const snap = lastSnapshots.find(s => s.id === card.dataset.provider);
+      if (!snap) continue;
+      for (const el of card.querySelectorAll<HTMLElement>(".metric[data-meter]")) {
+        const m = snap.metrics.find(item => item.label === el.dataset.meter);
+        if (!m?.resets_at || el.contains(document.activeElement)) continue;
+        const temp = document.createElement("template");
+        temp.innerHTML = renderMetric(m, snap.id).trim();
+        const fresh = temp.content.firstElementChild;
+        if (fresh && !el.isEqualNode(fresh)) el.replaceWith(fresh);
+      }
+    }
   }, 30_000);
 });

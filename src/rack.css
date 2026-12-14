@@ -1,246 +1,221 @@
-/* Rack skin — local layer over styles.css.
-   A dim review-room instrument panel: machined faceplates, recessed LED
-   meters, tabular readouts, a trace of film grain. "Dark" is Dim; "Light"
-   is Lights up (warm anodized aluminium, not clinical white).
-   Design input: Gemini review of 2026-11-24, adapted to this codebase.
-
-   The shadcn token names are remapped here, so every part of the app that
-   reads them follows the new palette. Rules use :root:root:root to outrank
-   styles.css's density selectors without editing that file. */
-
+/* Pane tray. Use the same surface and status colors in the dashboard,
+   settings, provider editor and exported cards. */
 :root {
-  --background: #101210;
-  --foreground: #dcd8cc;
-  --card: #181a17;
-  --border: #2a2d27;
-  --input: #2a2d27;
-  --muted: #222520;
-  --muted-foreground: #8c897d;
-  --secondary-foreground: #bdb9ab;
-  --primary: #dcd8cc;
-  --primary-foreground: #101210;
-  --accent: #222520;
-  --destructive: #c94a38;
-  --chart-blue: #7fa86e; /* default meter colour: phosphor green */
-  --spend-cursor: #dcd8cc;
-
-  --panel: #181a17;
-  --well: #0a0b09;
-  --bevel-hi: #ffffff12;
-  --bevel-lo: #00000080;
-  --ink-faint: #58574f;
-  --vu-ok: #7fa86e;
-  --vu-warn: #d89634;
-  --vu-crit: #c94a38;
-  --vu-off: #222520;
-  --needle: #f2ead8;
-  --led-glow: #7fa86e44;
-  --grain-opacity: 0.05;
-
-  --font-ui: "Bahnschrift", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
-  --cell: 6px;
-  --gap: 2px;
+  --background: #10151e;
+  --foreground: #eff4fc;
+  --secondary-foreground: #d2dcec;
+  --muted-foreground: #9facbf;
+  --card: #19212d;
+  --border: #2b3748;
+  --input: #3a485c;
+  --muted: #263244;
+  --accent: #28394c;
+  --primary: #a7dcff;
+  --primary-foreground: #101c28;
+  --chart-blue: #5eb9fa;
+  --destructive: #ff837c;
+  --warning: #ffc06b;
+  --signal: #56d6ba;
+  --tint: #193e43;
+  --ink: #84e8d4;
+  --surface: #151c26;
+  --shadow: 0 2px 5px #0002;
+  --radius: 14px;
+  --pad: 15px;
+  --row: 9px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
-
 :root[data-theme="light"] {
-  --background: #dedad1;
-  --foreground: #1a1b18;
-  --card: #ece9e1;
-  --border: #beb8aa;
-  --input: #beb8aa;
-  --muted: #d1ccc0;
-  --muted-foreground: #57584f;
-  --secondary-foreground: #3a3b35;
-  --primary: #1a1b18;
-  --primary-foreground: #ece9e1;
-  --accent: #d1ccc0;
-  --destructive: #a62b1f;
-  --chart-blue: #376934;
-  --spend-cursor: #1a1b18;
-
-  --panel: #ece9e1;
-  --well: #d1ccc0;
-  --bevel-hi: #ffffffb3;
-  --bevel-lo: #00000018;
-  --ink-faint: #848278;
-  --vu-ok: #376934;
-  --vu-warn: #b0650c;
-  --vu-crit: #a62b1f;
-  --vu-off: #bfb9ac;
-  --needle: #1a1b18;
-  --led-glow: transparent;
-  --grain-opacity: 0.035;
+  --background: #eef2f7;
+  --foreground: #152335;
+  --secondary-foreground: #35465a;
+  --muted-foreground: #5a6b80;
+  --card: #fff;
+  --border: #dbe2ea;
+  --input: #c5cfdd;
+  --muted: #e9eef5;
+  --accent: #e3ebf4;
+  --primary: #134b83;
+  --primary-foreground: #fff;
+  --chart-blue: #246cca;
+  --destructive: #c13c35;
+  --warning: #985706;
+  --signal: #0a9683;
+  --ink: #006c60;
+  --tint: #d9f3ed;
+  --surface: #f8fafd;
+  --shadow: 0 2px 4px #182e4707, 0 1px 1px #182e4705;
 }
-
-/* Film grain: static, never intercepts input. */
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9999;
-  opacity: var(--grain-opacity);
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+:root[data-density="compact"] { --row: 6px; --pad: 13px }
+:root[data-minimal="true"] { --row: 5px }
+button, input, select { font: inherit }
+button:focus-visible, [tabindex]:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--chart-blue);
+  outline-offset: 2px;
 }
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--ink-faint);
+:root .topbar, :root .main-col footer, :root .glass-bar {
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: none;
+  border-color: var(--border);
 }
-
-/* Top bar: a panel strip, not frosted glass. */
-:root:root:root .topbar {
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  box-shadow: inset 0 -1px 0 var(--bevel-lo);
+:root .topbar { padding: 9px 13px 9px 15px; min-height: 49px }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 680 18px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  letter-spacing: -.65px;
 }
-
-/* Faceplate. */
-:root:root:root .card-panel {
-  background: linear-gradient(180deg, var(--bevel-hi), transparent 28%), var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  box-shadow: inset 0 1px 0 var(--bevel-hi), 0 1px 0 var(--bevel-lo);
-  transition: border-color 0.1s ease;
-}
-:root:root:root .provider:hover .card-panel {
-  background: linear-gradient(180deg, var(--bevel-hi), transparent 28%), var(--panel);
-  border-color: var(--ink-faint);
-  box-shadow: inset 0 1px 0 var(--bevel-hi), 0 1px 0 var(--bevel-lo);
-}
-
-/* Engraved labels. */
-:root:root:root .provider-name,
-:root:root:root .metric-label {
-  font-family: var(--font-ui);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-size: 11px;
+.brand .app-logo { width: 22px; height: 22px }
+.topbar-buttons { gap: 4px }
+.topbar button:is(#refresh,#theme-btn,#customize-btn,#settings-btn) {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--secondary-foreground);
+  border-radius: 8px;
+  font-size: 12px;
   font-weight: 600;
 }
-:root:root:root .plan {
-  font-family: var(--font-ui);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 9.5px;
-}
-:root:root:root .plan::before { content: "["; }
-:root:root:root .plan::after { content: "]"; }
+.topbar button:is(#settings-btn,#customize-btn) { padding: 0 9px }
+.topbar #customize-btn { margin-left: 5px; background: var(--muted) }
+.topbar button:is(#refresh,#theme-btn,#customize-btn,#settings-btn):hover { color: var(--ink); background: var(--tint) }
+body.refreshing #refresh svg { animation: pane-spin 1.2s linear infinite }
+@keyframes pane-spin { to { transform: rotate(360deg) } }
+:root .main-col footer { padding: 8px 15px; min-height: 32px; font-size: 11.5px }
+#build-info { opacity: 1; font-size: 10.5px }
+#status { font-weight: 500 }
+#status::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin: 0 7px 2px 0; background: currentColor }
+body.refreshing #status::before { background: var(--chart-blue) }
 
-/* Readouts: tabular mono so digits stay in columns. */
-:root:root:root .left-val,
-:root:root:root .pace-note,
-:root:root:root .metric-foot .detail,
-:root:root:root .stale {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-}
-:root:root:root .left-val {
-  font-weight: 700;
-  color: var(--foreground);
-}
-:root:root:root .metric-foot .detail {
-  color: var(--muted-foreground);
-}
-
-/* Recessed segmented meter: LED cells, unlit cells visible. */
-:root:root:root .bar {
-  height: 8px;
-  border-radius: 2px;
-  border: 1px solid var(--border);
-  background:
-    repeating-linear-gradient(90deg, var(--vu-off) 0 var(--cell), var(--well) var(--cell) calc(var(--cell) + var(--gap)));
-  box-shadow: inset 0 1px 2px var(--bevel-lo);
-}
-:root:root:root .fill {
-  border-radius: 0;
-  background: var(--vu-ok);
-  box-shadow: 0 0 6px var(--led-glow);
-  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 var(--cell), transparent var(--cell) calc(var(--cell) + var(--gap)));
-  mask-image: repeating-linear-gradient(90deg, #000 0 var(--cell), transparent var(--cell) calc(var(--cell) + var(--gap)));
-  transition: width 0.18s cubic-bezier(0.2, 0.9, 0.3, 1), background-color 0.14s ease;
-}
-:root:root:root .fill.warn { background: var(--vu-warn); --led-glow: #d896344d; }
-:root:root:root .fill.low { background: var(--vu-crit); --led-glow: #c9553859; }
-
-/* Even-pace needle. */
-:root:root:root .tick {
-  top: -3px;
-  height: 12px;
-  width: 1.5px;
-  border-radius: 0;
-  background: var(--needle);
-  opacity: 0.9;
-  box-shadow: 0 0 4px var(--led-glow);
-}
-
-/* Warning colours that styles.css hard-codes. */
-:root:root:root .stale,
-:root:root:root .pace-note.warn {
-  color: var(--vu-warn);
-}
-:root:root:root .stale {
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-:root:root:root .pace-note.danger {
-  color: var(--vu-crit);
-}
-
-/* Stale card: amber edge, dimmed meters. */
-:root:root:root .provider:has(> .provider-head .stale) .card-panel {
-  border-left: 2px solid var(--vu-warn);
-}
-:root:root:root .provider:has(> .provider-head .stale) .bar {
-  opacity: 0.6;
-}
-
-/* Motion: the card waterfall is gone; only the meter settle and quick
-   hover remain. */
-#providers.reveal > article {
-  animation: none;
-}
-#providers.reveal .fill {
-  animation-duration: 0.18s;
-  animation-delay: 0s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-body.reduce-anim *,
-body.reduce-anim *::before,
-body.reduce-anim *::after {
-  animation: none !important;
-  transition: none !important;
-}
-
-/* Footer: the readout never wraps; the right-hand text yields instead. */
-:root:root:root .metric-foot {
-  gap: 12px;
-}
-:root:root:root .left-val {
+/* Direct navigation. Each icon is a real button, including repeated accounts. */
+.sidebar { width: 46px; padding: 0 0 34px; background: var(--surface); border-right: 1px solid var(--border) }
+#trail { align-items: center; padding: 11px 0; gap: 6px; overflow-y: auto; scrollbar-width: none }
+#trail[hidden] { display: none }
+#trail .trail-tick {
+  width: 33px;
+  height: 33px;
   flex: none;
-  white-space: nowrap;
-}
-:root:root:root .metric-foot .detail {
-  min-width: 0;
-  text-align: right;
-}
-
-/* Account suffix on a card name ("— name@example.com") keeps its own case. */
-:root:root:root .provider-name .acct {
-  text-transform: none;
-  letter-spacing: 0;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 400;
+  border-radius: 10px;
+  position: relative;
+  font-size: 13px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
   color: var(--muted-foreground);
+  background: transparent;
+  transition: color .13s, background .13s;
 }
+#trail svg { width: 17px; height: 17px; pointer-events: none }
+#trail svg path:not([stroke]) { fill: currentColor }
+#trail svg[stroke] path { fill: none }
+#trail .trail-tick:hover { background: var(--muted); color: var(--foreground) }
+#trail .active { background: var(--tint); color: var(--ink) }
+#trail .active::before { content:""; position:absolute; left:-6px; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--signal) }
+#trail :is([data-state="error"],[data-state="stale"])::after {
+  content:""; position:absolute; right:3px; top:3px; width:6px; height:6px;
+  border-radius:50%; background:var(--warning); box-shadow:0 0 0 1.5px var(--surface);
+}
+#providers { padding: 11px 12px 46px 11px; gap: 10px; scroll-padding-top: 10px }
+#providers > article { flex: none; min-width: 0 }
+:root .provider:not(.welcome-card):not(.customize-block) {
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+:root .provider:not(.customize-block) > .provider-head {
+  padding: 11px var(--pad) 9px;
+  gap: 7px;
+  margin: 0;
+  border-bottom: 1px solid var(--muted);
+}
+:root .provider .provider-head .provider-icon { width: 17px; height: 17px }
+.provider[data-provider^="claude"] .provider-icon { color: #d77552 }
+.provider[data-provider^="antigravity"] .provider-icon { color: var(--chart-blue) }
+.provider[data-provider^="codex"] .provider-icon { color: var(--ink) }
+.provider-head .provider-name { font-size: 14px; font-weight: 650; letter-spacing: -.25px; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.provider-name .acct { font-size: 12px; color: var(--muted-foreground); font-weight: 450 }
+:root .provider .plan { color: var(--muted-foreground); font-size: 10.5px; font-weight: 600; background: var(--muted); padding: 2px 6px; border-radius: 5px; overflow: hidden; text-overflow: ellipsis; max-width: 38% }
+.provider-head .share-btn { font-size: 16px; line-height: 18px }
+.provider-head:focus-within .share-btn { opacity: 1 }
+:root .provider:not(.customize-block) > .card-panel, :root .provider:hover > .card-panel {
+  background: none; border: 0; box-shadow: none; padding: 4px var(--pad) 7px;
+}
+:root .provider .metric { padding: var(--row) 0 }
+.metric .metric-head { gap: 10px; align-items: baseline; margin: 0 0 6px }
+:root .metric .metric-label, :root .metric-text > span:first-child {
+  font-size: 12.5px; font-weight: 560; letter-spacing: -.08px; color: var(--secondary-foreground);
+}
+:root .metric .left-val {
+  border: 0; padding: 0; background: transparent; font-size: 13px;
+  font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
+}
+:root .metric .left-val.low, :root .pace-note.danger { color: var(--destructive) }
+:root .metric .left-val.warn, :root .pace-note.warn, :root .stale { color: var(--warning) }
+:root .metric .bar { height: 5px; background: var(--muted) }
+.metric .fill { background: var(--signal); transition: width .2s ease-out }
+.metric .fill.warn { background: #df972e }
+.metric .fill.low { background: var(--destructive) }
+.metric .tick { opacity: .7; height: 9px; width: 1.5px }
+.metric .metric-foot { margin-top: 5px; gap: 6px; flex-wrap: wrap; line-height: 1.3 }
+:root .metric-foot .detail, :root .metric-foot .pace-note { font-size: 11.5px; font-weight: 450 }
+.metric-foot .detail { margin-left: auto; text-align: right }
+:root .metric-text { align-items: baseline; gap: 8px; padding-block: var(--row) }
+:root .metric-text .detail { font-size: 12px; font-weight: 600; text-align: right }
+.metric-text .detail.inactive { color: var(--muted-foreground) }
+.metric [data-flip="reset"] { color: inherit; font: inherit; background: none; padding: 0; border: none }
+.provider[data-state="stale"] .bar { opacity: .55 }
+#providers .provider.muted { opacity: 1 }
+#providers .provider.muted .placeholder { font-size: 12.5px; color: var(--secondary-foreground) }
+#providers [data-state="error"] .provider-name { color: var(--warning) }
+#trail .trail-tick small {
+  position: absolute; bottom: 0; right: 0; border-radius: 5px; padding: 0 3px;
+  background: var(--muted); font-size: 10px; color: var(--foreground); font-weight: 650;
+}
+.metric .bar.depleted { background: color-mix(in srgb, var(--destructive) 19%, var(--card)) }
+#drawer .customize-block { margin-bottom: 6px; padding: 8px 10px }
+#drawer .cust-expand { min-width: 0; flex: 0 1 auto }
+#drawer .cust-expand .provider-name { font-size: 13px }
+#drawer .mini-btn[data-reset] { white-space: nowrap; flex: none }
+#settings input[type="text"] { border: 1px solid var(--input); color: var(--foreground); background: var(--surface); padding: 6px 9px; border-radius: 7px; min-width: 0 }
+#settings input[type="text"]::placeholder { color: var(--muted-foreground) }
+.provider.muted .placeholder { text-align: left; line-height: 1.5; margin: 7px 0; overflow-wrap: anywhere }
+.quick-links { margin: 5px 0 }
+.quick-link { color: var(--ink); font-weight: 550 }
+:root .card-caret { background: var(--surface); color: var(--muted-foreground); border-radius: 6px; margin-block: 4px; height: 19px }
+:root .card-caret:hover { color: var(--ink); background: var(--tint) }
+
+/* Usage overview */
+:root .total-spend > .provider-head { border: none; padding-bottom: 4px }
+:root .total-spend > .card-panel { padding-bottom: 12px }
+.total-spend .tabs { padding: 3px; border-radius: 9px; background: var(--muted) }
+.total-spend .tab { color: var(--muted-foreground); font-weight: 550; font-size: 11.5px; border-radius: 7px; line-height: 17px }
+.total-spend .tab.active { color: var(--foreground); background: var(--card); box-shadow: 0 1px 3px #0a20301f }
+.total-spend .donut-wrap { gap: 17px; margin: 9px 0 1px; border-radius: 8px; cursor: pointer }
+.donut-wrap svg { width: 91px; height: 91px; flex: none }
+.donut-wrap .donut-total { font-size: 14px; font-weight: 680; letter-spacing: -.5px }
+.donut-wrap .donut-sub { font-size: 9px; fill: var(--muted-foreground) }
+.legend { gap: 7px }
+.legend .legend-row { font-size: 12px; gap: 7px }
+.legend .legend-val { font-weight: 650; letter-spacing: -.15px; white-space: nowrap }
+.legend .dot { width: 8px; height: 8px; border-radius: 3px }
+:root .acc-group, :root .customize-block { border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow); border-radius: 12px }
+:root .acc-head { font-size: 13px; text-transform: none; letter-spacing: normal; padding: 13px 14px }
+:root .acc-head:hover { background: var(--muted) }
+:root .setting-row, :root .settings-note { line-height: 1.45 }
+:root .settings-note { font-size: 12px }
+:root .settings-sub { border-color: var(--border) }
+:root .mini-btn { border-radius: 7px }
+:root[data-density="compact"] .provider:not(.customize-block) > .provider-head { padding-block: 8px }
+:root[data-minimal="true"] .provider:not(.total-spend):not(.welcome-card) > .provider-head { border-bottom: 0; padding-bottom: 2px }
+:root[data-minimal="true"] .provider:not(.total-spend):not(.welcome-card) > .card-panel { padding: 2px var(--pad) 6px }
+#providers.reveal > article, #providers.reveal .fill, #providers.reveal .donut-wrap, #providers.reveal .trend-chart { animation: none }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}
+body.reduce-anim *, body.reduce-anim *::before, body.reduce-anim *::after { animation: none !important; transition: none !important }

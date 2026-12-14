@@ -58,10 +58,10 @@
     <main class="popover">
       <div class="main-col">
         <header class="topbar">
-          <span id="app-logo" class="app-logo" title="Pane"></span>
+          <div class="brand"><span id="app-logo" class="app-logo" title="Pane"></span>Pane</div>
           <div class="topbar-buttons">
             <button id="theme-btn" title="Light / dark mode" data-i18n-title="sidebar.theme">&#9728;</button>
-            <button id="refresh" title="Refresh now" data-i18n-title="sidebar.refresh">&#10227;</button>
+            <button id="refresh" title="Refresh now" data-i18n-title="sidebar.refresh"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v6h-6M4 19v-6h6M5 8a8 8 0 0 1 14-1l1 4M4 13l1 4a8 8 0 0 0 14-1"/></svg></button>
             <button id="customize-btn" class="bar-text" title="Turn providers on or off" data-i18n-title="sidebar.customize">Providers</button>
             <button id="settings-btn" class="bar-text" title="Settings" data-i18n-title="sidebar.settings">Settings</button>
           </div>
@@ -90,7 +90,7 @@
         </div>
 
         <footer>
-          <span id="status">Starting…</span>
+          <span id="status" role="status">Starting…</span>
           <span id="build-info"></span>
         </footer>
       </div>

@@ -97,8 +97,8 @@ const en: Dict = {
   "settings.time24": "24-hour",
   "settings.appearance": "Appearance",
   "settings.appearSystem": "System",
-  "settings.appearLight": "Lights up",
-  "settings.appearDark": "Dim",
+  "settings.appearLight": "Light",
+  "settings.appearDark": "Dark",
   "settings.compact": "Compact layout",
   "settings.minimal": "Minimal view",
   "settings.minimalTip":
@@ -267,7 +267,9 @@ const en: Dict = {
   "unpriced.tip":
     "{n} requests ran on models with no public pricing ({models}). Their tokens are included, but they can't be turned into dollars — so the real cost is a little higher than shown.",
 
-  "spend.title": "Total Spend",
+  "spend.title": "Total spend",
+  "spend.tokenTitle": "Token usage",
+  "spend.rateTitle": "Cost per MTok",
   "spend.scanning": "Scanning session logs…",
   "spend.emptyFirst":
     "No spend data yet — appears once Claude Code, Codex, or another CLI logs some usage on this PC.",
@@ -675,6 +677,8 @@ const zh: Dict = {
     "有 {n} 次请求用了没有公开定价的模型（{models}）。tokens 已计入，但无法换成美元 — 所以真实花费会比显示的略高。",
 
   "spend.title": "总花费",
+  "spend.tokenTitle": "Token 用量",
+  "spend.rateTitle": "每百万 tokens 成本",
   "spend.scanning": "正在扫描会话日志…",
   "spend.emptyFirst":
     "还没有花费数据 — 等这台电脑上的 Claude Code、Codex 或其他 CLI 记下用量后就会出现。",
@@ -1026,6 +1030,8 @@ const ru: Dict = {
     "{n} запросов шли на модели без публичных цен ({models}). Токены учтены, но в доллары их не перевести — реальная стоимость чуть выше, чем на экране.",
 
   "spend.title": "Всего потрачено",
+  "spend.tokenTitle": "Расход токенов",
+  "spend.rateTitle": "Цена за млн токенов",
   "spend.scanning": "Сканирование журналов сессий…",
   "spend.emptyFirst":
     "Пока нет данных о тратах — появятся, когда Claude Code, Codex или другой CLI запишет использование на этом ПК.",

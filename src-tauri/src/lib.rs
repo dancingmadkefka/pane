@@ -3413,7 +3413,7 @@ fn toggle_popover(app: &tauri::AppHandle, click: tauri::PhysicalPosition<f64>) {
 
     let size = window
         .outer_size()
-        .unwrap_or(tauri::PhysicalSize::new(380, 600));
+        .unwrap_or(tauri::PhysicalSize::new(426, 652));
     if let Some(monitor) = window
         .monitor_from_point(click.x, click.y)
         .ok()
