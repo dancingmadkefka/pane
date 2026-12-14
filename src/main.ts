@@ -427,6 +427,7 @@ const TREND_KEY = "Usage Trend";
 const DIVIDER = "__ondemand__";
 
 const STALE_MS = 60 * 1000;
+let popoverOpen = document.hasFocus() && !document.hidden;
 let config: Config = {
   refreshMinutes: 5,
   disabled: [],
@@ -3460,7 +3461,7 @@ let pendingRender = false;
 const sub2ApiSnapshotContexts = new Sub2ApiSnapshotContexts();
 
 function renderIfVisible(): void {
-  if (document.hidden) {
+  if (!popoverOpen || document.hidden) {
     pendingRender = true;
     return;
   }
@@ -3546,6 +3547,7 @@ async function refresh(force = false, usageOnly = false): Promise<void> {
   }
   if (!force && Date.now() - lastFetch < STALE_MS) return;
   setRefreshLock(true);
+  const startedAt = Date.now();
   const myGen = ++refreshGeneration;
   const status = document.querySelector("#status")!;
   status.textContent = t("footer.refreshing");
@@ -3635,7 +3637,8 @@ async function refresh(force = false, usageOnly = false): Promise<void> {
       if (gen < myGen) recentlyKeyed.delete(id);
     }
     const firstData = lastSnapshots.length === 0;
-    lastFetch = Date.now();
+    lastFetch = startedAt;
+    scheduleAutoRefresh();
     lastSnapshots = snapshots;
     scheduleResetRefresh();
     ensureLayout();
@@ -3643,7 +3646,7 @@ async function refresh(force = false, usageOnly = false): Promise<void> {
       lastLayoutSnapshot = JSON.stringify(config.layout);
     }
     renderIfVisible();
-    if (firstData && !customizeOpen && !document.hidden) playReveal();
+    if (firstData && popoverOpen && !customizeOpen && !document.hidden) playReveal();
     requestTraySync();
     const time = new Date().toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit" });
     status.textContent = configSaveError
@@ -3695,9 +3698,14 @@ async function refresh(force = false, usageOnly = false): Promise<void> {
 }
 
 function scheduleAutoRefresh(): void {
-  if (refreshTimer !== undefined) window.clearInterval(refreshTimer);
-  const minutes = Math.max(1, config.refreshMinutes || 5);
-  refreshTimer = window.setInterval(() => void refresh(), minutes * 60 * 1000);
+  if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+  const interval = Math.max(1, config.refreshMinutes || 5) * 60_000;
+  refreshTimer = window.setTimeout(() => {
+    if (!popoverOpen || document.hidden) return;
+    if (!refreshing) void refresh(true);
+    // Keep retries scheduled even if a fetch fails.
+    scheduleAutoRefresh();
+  }, interval);
 }
 
 // One-shot refresh ~30 s after the soonest upcoming long-window reset,
@@ -5562,7 +5570,10 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  void listen("popover-hidden", () => { popoverOpen = false; });
   void listen("popover-shown", () => {
+    popoverOpen = true;
+    scheduleAutoRefresh();
     void checkForUpdate(true);
     // Always reopen on the main page, at the top — leftover Customize/
     // Settings panels, a stale confirm dialog, or a stale scroll position

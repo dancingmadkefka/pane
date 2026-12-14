@@ -914,9 +914,23 @@ fn fail_state() -> &'static Mutex<HashMap<String, FailState>> {
 
 /// One usage pass at a time. The hidden-window poller and the popover
 /// can both ask; overlapping passes would hit the same usage APIs twice.
-fn fetch_gate() -> &'static tokio::sync::Mutex<()> {
-    static GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+fn fetch_gate() -> &'static tokio::sync::Mutex<Option<std::time::Instant>> {
+    static GATE: OnceLock<tokio::sync::Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+#[test]
+fn background_poll_accounts_for_a_recent_interactive_refresh() {
+    use std::time::Duration;
+    let interval = Duration::from_secs(60);
+    assert!(poll_delay(interval, None).is_zero());
+    assert_eq!(poll_delay(interval, Some(Duration::from_secs(15))), Duration::from_secs(45));
+    assert!(poll_delay(interval, Some(interval)).is_zero());
+    assert!(poll_delay(interval, Some(Duration::from_secs(65))).is_zero());
+}
+
+fn poll_delay(interval: std::time::Duration, elapsed: Option<std::time::Duration>) -> std::time::Duration {
+    elapsed.map_or(std::time::Duration::ZERO, |age| interval.saturating_sub(age))
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -1638,7 +1652,16 @@ async fn fetch_usage(
     app: tauri::AppHandle,
     disabled: Option<Vec<String>>,
 ) -> Vec<providers::Snapshot> {
-    let _fetch_hold = fetch_gate().lock().await;
+    let mut last_pass = fetch_gate().lock().await;
+    let snapshots = collect_usage(app, disabled).await;
+    *last_pass = Some(std::time::Instant::now());
+    snapshots
+}
+
+async fn collect_usage(
+    app: tauri::AppHandle,
+    disabled: Option<Vec<String>>,
+) -> Vec<providers::Snapshot> {
     let cfg = config_with_defaults(load_config());
     let disabled = disabled.unwrap_or_else(|| {
         cfg.get("disabled")
@@ -3222,6 +3245,9 @@ fn now_ms() -> u64 {
 /// to normal when it shows. Tauri doesn't expose wry's setter for this, so
 /// we make the same COM calls wry does (SetMemoryUsageTargetLevel).
 fn set_webview_memory_level(window: &tauri::WebviewWindow, low: bool) {
+    if low {
+        let _ = window.emit("popover-hidden", ());
+    }
     let _ = window.with_webview(move |webview| unsafe {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
@@ -3505,14 +3531,35 @@ pub fn run() {
             // stay current after login and while the window stays closed.
             let poll_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                use std::time::{Duration, Instant};
+                // The frontend requests its first pass at startup. Give it a
+                // head start, but keep the hidden poller independent of JS.
+                let mut delay = Duration::from_secs(10);
                 loop {
+                    tokio::time::sleep(delay).await;
+                    let mut last_pass = fetch_gate().lock().await;
                     let minutes = config_with_defaults(load_config())
                         .get("refreshMinutes")
                         .and_then(Value::as_u64)
                         .unwrap_or(1)
                         .clamp(1, 120);
-                    let _ = fetch_usage(poll_handle.clone(), None).await;
-                    tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)).await;
+                    let interval = Duration::from_secs(minutes * 60);
+                    let remaining = poll_delay(interval, last_pass.map(|at| at.elapsed()));
+                    // Recheck under the same lock as manual refresh. A pass
+                    // completed while we waited already covers this interval.
+                    if !remaining.is_zero() {
+                        delay = remaining.min(Duration::from_secs(60));
+                        continue;
+                    }
+                    if poll_handle.get_webview_window("main")
+                        .is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                        // The visible dashboard refresh also updates spend.
+                        delay = Duration::from_secs(10);
+                        continue;
+                    }
+                    let _ = collect_usage(poll_handle.clone(), None).await;
+                    *last_pass = Some(Instant::now());
+                    delay = interval.min(Duration::from_secs(60));
                 }
             });
 
