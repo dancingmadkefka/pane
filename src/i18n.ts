@@ -1286,6 +1286,7 @@ export function t(key: string, vars?: Record<string, string | number>): string {
 }
 
 export function displayMetricLabel(label: string): string {
+  if (label === "TOKENS_LIMIT") return active === "zh" ? "Token 限额" : active === "ru" ? "Лимит токенов" : "Token limit";
   const key = METRIC_KEYS[label];
   if (key) return t(key);
   if (label.endsWith(" weekly")) {
