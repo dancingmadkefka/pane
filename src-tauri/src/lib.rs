@@ -3853,6 +3853,7 @@ mod tests {
 
     #[test]
     fn sub2api_changed_key_rejects_late_result_and_keeps_other_keys() {
+        let _state = provider_state_test_lock();
         let ids = ["sub2api@changed".to_string(), "sub2api@unrelated".to_string()];
         let expected = key_card_snapshot_generations(ids.clone());
         drop(KeyCardMutationGuard::begin(vec![ids[0].clone()]));
@@ -3885,6 +3886,7 @@ mod tests {
 
     #[test]
     fn sub2api_rename_preserves_usage_and_rotation_clears_only_that_key() {
+        let _state = provider_state_test_lock();
         let changed = "sub2api@lifecycle-changed";
         let other = "sub2api@lifecycle-other";
         let _changed = SnapCacheGuard::new(changed);
@@ -4307,6 +4309,7 @@ mod tests {
 
     #[test]
     fn onenewapi_snapshot_cache_write_failure_is_reported() {
+        let _state = provider_state_test_lock();
         let root =
             std::env::temp_dir().join(format!("pane-onenewapi-cache-fail-{}", std::process::id()));
         let _ = std::fs::remove_file(&root);
@@ -4336,6 +4339,7 @@ mod tests {
 
     #[test]
     fn onenewapi_stale_refresh_results_are_discarded() {
+        let _state = provider_state_test_lock();
         let expected = key_card_snapshot_generations(["onenewapi@old".into()]);
         let mutation = KeyCardMutationGuard::begin(vec!["onenewapi@old".into()]);
         drop(mutation);
@@ -4348,6 +4352,18 @@ mod tests {
         assert_eq!(stale, ["onenewapi@old"]);
         assert_eq!(snapshots.len(), 1);
         assert_eq!(snapshots[0].id, "claude");
+    }
+
+    /// Serializes every test that reads or mutates the process-wide
+    /// provider state (last_ok, fail_state, alert state, key-card
+    /// generations). Many of them share provider ids ("minimax",
+    /// "deepseek", "kimi"...), and one test's SnapCacheGuard cleanup would
+    /// otherwise evict another's fixture mid-assertion. Take it first so it
+    /// is released last, after the guards have cleaned up. A panicking
+    /// test poisons it; the next test just continues.
+    fn provider_state_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     struct SnapCacheGuard(String);
@@ -4405,6 +4421,7 @@ mod tests {
 
     #[test]
     fn current_generations_cover_plain_providers_like_the_expected_side() {
+        let _state = provider_state_test_lock();
         let _deepseek = SnapCacheGuard::new("deepseek");
         let batch = vec![
             Snapshot::ok("deepseek", "DeepSeek", None, vec![]),
@@ -4427,6 +4444,7 @@ mod tests {
 
     #[test]
     fn rotating_plain_api_key_clears_only_that_providers_old_state() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let rotated = "deepseek";
         let bystander = "aihubmix";
@@ -4474,6 +4492,7 @@ mod tests {
 
     #[test]
     fn changing_minimax_key_forgets_remembered_tier() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _minimax = SnapCacheGuard::new("minimax");
         std::fs::write(
@@ -4497,6 +4516,7 @@ mod tests {
 
     #[test]
     fn resaving_same_minimax_key_keeps_remembered_tier() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _minimax = SnapCacheGuard::new("minimax");
         set_api_key_in(&tmp.dir, "minimax", "sk-same-key-xxxxxxxx").unwrap();
@@ -4521,6 +4541,7 @@ mod tests {
 
     #[test]
     fn clearing_minimax_key_forgets_remembered_tier() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _minimax = SnapCacheGuard::new("minimax");
         // No key file at all — the plan cache alone still triggers the
@@ -4546,6 +4567,7 @@ mod tests {
 
     #[test]
     fn minimax_key_change_is_refused_while_stale_tier_cannot_be_removed() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _minimax = SnapCacheGuard::new("minimax");
         set_api_key_in(&tmp.dir, "minimax", "sk-a-xxxxxxxxxx").unwrap();
@@ -4585,6 +4607,7 @@ mod tests {
 
     #[test]
     fn failed_minimax_key_write_restores_remembered_tier() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _minimax = SnapCacheGuard::new("minimax");
         set_api_key_in(&tmp.dir, "minimax", "sk-a-xxxxxxxxxx").unwrap();
@@ -4610,17 +4633,9 @@ mod tests {
         assert!(!tmp.dir.join("minimax-plan.json.old").exists());
     }
 
-    /// rotating_moonshot… and rotating_kimi… exercise the same two global
-    /// ids; under a parallel test runner they'd evict each other's
-    /// fixtures, so they serialize on this lock.
-    fn kimi_moonshot_test_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap()
-    }
-
     #[test]
     fn rotating_moonshot_also_forgets_folded_kimi_wallet() {
-        let _km = kimi_moonshot_test_lock();
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _moonshot = SnapCacheGuard::new("moonshot");
         let _kimi = SnapCacheGuard::new("kimi");
@@ -4659,6 +4674,7 @@ mod tests {
 
     #[test]
     fn rotating_deepseek_drops_the_old_credit_baseline() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _guard = SnapCacheGuard::new("deepseek");
         set_api_key_in(&tmp.dir, "deepseek", "key-a").unwrap();
@@ -4686,7 +4702,7 @@ mod tests {
 
     #[test]
     fn rotating_kimi_does_not_reset_moonshot_usage() {
-        let _km = kimi_moonshot_test_lock();
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let _kimi = SnapCacheGuard::new("kimi");
         let _moonshot = SnapCacheGuard::new("moonshot");
@@ -4721,6 +4737,7 @@ mod tests {
 
     #[test]
     fn leftover_cache_is_cleared_when_retrying_the_same_key() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let id = "openrouter";
         let _guard = SnapCacheGuard::new(id);
@@ -4745,6 +4762,7 @@ mod tests {
 
     #[test]
     fn blocked_credit_baselines_file_is_reported() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         // "qwen" belongs to clearing_missing_key…, which asserts that a
         // no-op clear leaves the generation untouched — this test bumps
@@ -4766,6 +4784,7 @@ mod tests {
 
     #[test]
     fn failed_snapshot_persist_clears_memory_and_is_retryable() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let id = "deepseek";
         let _guard = SnapCacheGuard::new(id);
@@ -4800,6 +4819,7 @@ mod tests {
 
     #[test]
     fn rotated_key_late_result_is_refused_and_401_shows_no_old_data() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let id = "openrouter";
         let _guard = SnapCacheGuard::new(id);
@@ -4820,6 +4840,7 @@ mod tests {
 
     #[test]
     fn late_failure_after_key_rotation_cannot_bench_the_new_context() {
+        let _state = provider_state_test_lock();
         let id = "kilo";
         let _guard = SnapCacheGuard::new(id);
         let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
@@ -4845,6 +4866,7 @@ mod tests {
 
     #[test]
     fn fresh_failure_without_rotation_still_benches() {
+        let _state = provider_state_test_lock();
         let id = "kilo-control";
         let _guard = SnapCacheGuard::new(id);
         let snap = tauri::async_runtime::block_on(guarded(id.to_string(), "Kilo".into(), async {
@@ -4856,6 +4878,7 @@ mod tests {
 
     #[test]
     fn clearing_missing_key_file_succeeds_and_changes_nothing() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let id = "qwen";
         let _guard = SnapCacheGuard::new(id);
@@ -4869,6 +4892,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn clearing_blocked_key_file_reports_failure_and_keeps_state() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let id = "zai";
         let _guard = SnapCacheGuard::new(id);
@@ -4886,6 +4910,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn failed_key_save_keeps_the_old_credential_and_state() {
+        let _state = provider_state_test_lock();
         let tmp = TempConfig::new();
         let id = "minimax";
         let _guard = SnapCacheGuard::new(id);
@@ -4907,6 +4932,7 @@ mod tests {
 
     #[test]
     fn forget_provider_snapshot_clears_fail_state_and_last_ok() {
+        let _state = provider_state_test_lock();
         let id = "onenewapi@ticket03-forget";
         let _guard = SnapCacheGuard::new(id);
         fail_state().lock().unwrap().insert(
@@ -4935,6 +4961,7 @@ mod tests {
 
     #[test]
     fn rename_cached_snapshot_updates_name_only() {
+        let _state = provider_state_test_lock();
         let id = "onenewapi@ticket03-rename";
         let _guard = SnapCacheGuard::new(id);
         fail_state().lock().unwrap().insert(
@@ -4974,6 +5001,7 @@ mod tests {
 
     #[test]
     fn onenewapi_cached_rename_write_failure_keeps_old_name() {
+        let _state = provider_state_test_lock();
         let id = "onenewapi@ticket03-rename-fail";
         let mut map = HashMap::from([(
             id.to_string(),
@@ -4991,6 +5019,7 @@ mod tests {
 
     #[test]
     fn onenewapi_multi_key_rename_write_failure_keeps_all_old_names() {
+        let _state = provider_state_test_lock();
         let a = "onenewapi@ticket06-rename-a";
         let b = "onenewapi@ticket06-rename-b";
         let mut map = HashMap::from([
@@ -5071,6 +5100,7 @@ mod tests {
 
     #[test]
     fn forget_onenewapi_key_ids_clears_listed_keys_only() {
+        let _state = provider_state_test_lock();
         let _a = seed_onenewapi_cache("keep-a", "Panel · A");
         let _b = seed_onenewapi_cache("drop-b", "Panel · B");
         let _c = seed_onenewapi_cache("drop-c", "Panel · C");
@@ -5094,6 +5124,7 @@ mod tests {
 
     #[test]
     fn onenewapi_url_change_forgets_that_sites_keys() {
+        let _state = provider_state_test_lock();
         let _a = seed_onenewapi_cache("site-a1", "Panel · One");
         let _b = seed_onenewapi_cache("site-a2", "Panel · Two");
         let _other = seed_onenewapi_cache("other-1", "Other · One");
@@ -5126,6 +5157,7 @@ mod tests {
 
     #[test]
     fn onenewapi_name_change_renames_child_cache_without_clearing() {
+        let _state = provider_state_test_lock();
         let _a = seed_onenewapi_cache("site-n1", "Old · One");
         let _b = seed_onenewapi_cache("site-n2", "Old · Two");
         let previous = onenewapi_site(
@@ -5170,6 +5202,7 @@ mod tests {
 
     #[test]
     fn purge_onenewapi_from_config_drops_only_those_snapshot_ids() {
+        let _state = provider_state_test_lock();
         let mut cfg = json!({
             "disabled": ["onenewapi", "onenewapi@drop", "onenewapi@keep", "aihubmix"],
             "layout": {
@@ -5215,6 +5248,7 @@ mod tests {
 
     #[test]
     fn purge_onenewapi_from_config_keeps_family_disabled_and_unrelated_pin() {
+        let _state = provider_state_test_lock();
         let mut cfg = json!({
             "disabled": ["onenewapi", "onenewapi@drop"],
             "layout": {
@@ -5244,6 +5278,7 @@ mod tests {
 
     #[test]
     fn purge_onenewapi_from_config_drops_all_site_keys_keeps_other_sites() {
+        let _state = provider_state_test_lock();
         let mut cfg = json!({
             "disabled": ["onenewapi@a1", "onenewapi@a2", "onenewapi@b1", "aihubmix"],
             "layout": {
@@ -5281,6 +5316,7 @@ mod tests {
 
     #[test]
     fn purge_onenewapi_cards_drops_one_key_cache_and_alerts() {
+        let _state = provider_state_test_lock();
         let _keep = seed_onenewapi_cache("ticket07-keep", "Panel · Keep");
         let _drop = seed_onenewapi_cache("ticket07-drop", "Panel · Drop");
         let _other = seed_onenewapi_cache("ticket07-other", "Other · One");
@@ -5321,6 +5357,7 @@ mod tests {
 
     #[test]
     fn purge_onenewapi_cards_config_save_failure_keeps_snapshots_and_alerts() {
+        let _state = provider_state_test_lock();
         let _keep = seed_onenewapi_cache("ticket07-keep-cfg", "Panel · Keep");
         let _drop = seed_onenewapi_cache("ticket07-drop-cfg", "Panel · Drop");
         alerts::insert_state_for_test("onenewapi@ticket07-drop-cfg:Usage");
@@ -5357,6 +5394,7 @@ mod tests {
 
     #[test]
     fn purge_restores_card_settings_when_cache_cleanup_fails() {
+        let _state = provider_state_test_lock();
         let cfg = std::cell::RefCell::new(json!({
             "disabled": ["onenewapi@drop", "aihubmix"],
             "layout": {
@@ -5407,6 +5445,7 @@ mod tests {
 
     #[test]
     fn purge_onenewapi_cards_drops_all_site_child_cache() {
+        let _state = provider_state_test_lock();
         let _a1 = seed_onenewapi_cache("ticket07-a1", "Panel · One");
         let _a2 = seed_onenewapi_cache("ticket07-a2", "Panel · Two");
         let _b1 = seed_onenewapi_cache("ticket07-b1", "Other · One");

@@ -234,9 +234,16 @@ pub fn start() {
     });
 }
 
+/// Serializes tests that publish into or read the global snapshot view.
+#[cfg(test)]
+pub(crate) fn route_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{host_ok, provider_json, publish, route};
+    use super::{host_ok, provider_json, publish, route, route_test_lock};
     use crate::providers::{Metric, ResetCredit, Snapshot};
 
     #[test]
@@ -407,11 +414,6 @@ mod tests {
 
         let (missing, _) = route(&tiny_http::Method::Get, "/v1/usage/onenewapi");
         assert_eq!(missing, 404);
-    }
-
-    fn route_test_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap()
     }
 
     #[test]

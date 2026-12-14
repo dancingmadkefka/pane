@@ -237,14 +237,18 @@ mod tests {
     use super::fetch_with_key;
     use serde_json::json;
 
-    /// One-shot mock site: answers exactly `responses` requests (each
-    /// fetch sends quota + plan concurrently, so a full round is two).
+    /// One-shot mock site: `responses` is [quota, plan]. Each fetch sends
+    /// both requests concurrently, so they can arrive in either order —
+    /// answer by path, not by arrival, or the quota call sometimes gets the
+    /// plan body.
     fn serve(responses: Vec<(u16, String)>) -> String {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let addr = format!("http://{}", server.server_addr());
         std::thread::spawn(move || {
-            for (status, body) in responses {
+            for _ in 0..responses.len() {
                 let request = server.recv().unwrap();
+                let index = if request.url().contains("/quota/") { 0 } else { 1 };
+                let (status, body) = responses[index.min(responses.len() - 1)].clone();
                 let response = tiny_http::Response::from_string(body).with_status_code(status);
                 let _ = request.respond(response);
             }
