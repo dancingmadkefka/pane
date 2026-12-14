@@ -117,6 +117,7 @@ interface SpendWindow {
 
 interface ProviderSpend {
   id: string;
+  shared_with?: string[];
   name: string;
   today: SpendWindow;
   yesterday: SpendWindow;
@@ -910,7 +911,7 @@ function ensureLayout(): void {
       layout.providerOrder.push(s.id);
       changed = true;
     }
-    const spend = lastSpend.find((sp) => sp.id === s.id);
+    const spend = cardSpend(s.id);
     let L = layout.providers[s.id];
     if (!L) {
       // One-time migration: providers picked in the old tray-strip setting
@@ -1288,6 +1289,10 @@ function renderMetric(m: Metric, providerId: string): string {
     </div>`;
 }
 
+function cardSpend(id: string): ProviderSpend | undefined {
+  return lastSpend.find(sp => sp.id === id || sp.shared_with?.includes(id));
+}
+
 function renderTrend(spend: ProviderSpend): string {
   if (!spend.trend.some((v) => v > 0)) return "";
   const max = Math.max(...spend.trend);
@@ -1314,7 +1319,7 @@ function renderTrend(spend: ProviderSpend): string {
   });
   return `
     <div class="metric trend">
-      <span class="metric-label" title="${escapeHtml(title)}">${escapeHtml(t("spend.trend"))}</span>
+      <span class="metric-label" title="${escapeHtml(title)}">${escapeHtml(t("spend.trend"))}${spend.shared_with?.length ? " · shared" : ""}</span>
       <svg class="trend-chart" viewBox="0 0 297 32" preserveAspectRatio="none">${bars}</svg>
     </div>`;
 }
@@ -1336,17 +1341,18 @@ function renderSpendRow(
   const warn = key === "last30" ? unpricedWarn(sp) : "";
   return `
     <div class="metric-text spend-row" data-spend="${escapeHtml(providerId)}|${key}">
-      <span>${escapeHtml(displayMetricLabel(label))} ${warn}</span>
+      <span>${escapeHtml(displayMetricLabel(label))}${sp?.shared_with?.length ? " · shared" : ""} ${warn}</span>
       <span class="detail">${text}</span>
     </div>`;
 }
 
 /// One card row addressed by its layout key.
 function renderItem(s: Snapshot, spend: ProviderSpend | undefined, key: string): string {
+  if (key === "Weekly capacity" && spend?.shared_with?.length) return "";
   if (key === TREND_KEY) return spend ? renderTrend(spend) : "";
   const spendKey = SPEND_KEYS.find(([label]) => label === key);
   if (spendKey)
-    return spend ? renderSpendRow(s.id, spendKey[0], spendKey[1], spend[spendKey[1]], spend) : "";
+    return spend ? renderSpendRow(spend.id, spendKey[0], spendKey[1], spend[spendKey[1]], spend) : "";
   const metric = s.metrics.find((m) => m.label === key);
   return metric ? renderMetric(metric, s.id) : "";
 }
@@ -1379,7 +1385,7 @@ function minimalItemKey(s: Snapshot): string | null {
     providerFamily(s.id) === "sub2api"
       ? sub2ApiLiveLayout(s.metrics, providerLayout(s.id))
       : providerLayout(s.id);
-  const spend = lastSpend.find((sp) => sp.id === s.id);
+  const spend = cardSpend(s.id);
   const visible = L.metricOrder.filter(
     (k) => !L.hidden.includes(k) && canRenderMinimal(s, spend, k),
   );
@@ -1403,7 +1409,7 @@ function renderCard(s: Snapshot): string {
   let caret = "";
   if (s.status === "ok") {
     const L = providerFamily(s.id) === "sub2api" ? sub2ApiLiveLayout(s.metrics, providerLayout(s.id)) : providerLayout(s.id);
-    const spend = lastSpend.find((sp) => sp.id === s.id);
+    const spend = cardSpend(s.id);
     if (config.minimal) {
       const key = minimalItemKey(s);
       body = key
@@ -3999,7 +4005,7 @@ function handleCustomizeClick(target: HTMLElement): boolean {
   if (reset && config.layout) {
     const id = reset.dataset.reset!;
     const snapshot = lastSnapshots.find((s) => s.id === id);
-    const spend = lastSpend.find((sp) => sp.id === id);
+    const spend = cardSpend(id);
     config.layout.providers[id] = defaultProviderLayout(snapshot, spend, false);
     saveLayout();
     renderAll();

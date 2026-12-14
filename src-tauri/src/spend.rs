@@ -63,6 +63,8 @@ pub struct ProviderSpend {
     pub last30: Window,
     /// Tokens per day, oldest first — trend[29] is today.
     pub trend: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shared_with: Vec<String>,
     /// Events whose model no catalog prices. Their measured tokens still
     /// count in token totals/trend, but no dollars are guessed for them
     /// (a deliberate softening of the Mac's exclude-everything semantics:
@@ -680,6 +682,10 @@ pub fn window_totals(id: &str, since_ms: i64, until_ms: i64) -> Option<WindowTot
         until_ms.div_euclid(3_600_000) + i64::from(until_ms.rem_euclid(3_600_000) != 0);
     let guard = recent_hours().lock().ok()?;
     let (map, started_ms, complete) = guard.as_ref()?;
+    // Shared logs cannot establish a per-login capacity estimate.
+    if map.contains_key(&format!("shared:{id}")) {
+        return None;
+    }
     let mut out = (0.0, 0.0);
     if let Some(hours) = map.get(id) {
         for (hour, (cost, tokens)) in hours {
@@ -746,6 +752,7 @@ fn build_spend(id: impl Into<String>, name: impl Into<String>, data: FileData) -
         yesterday: Window::default(),
         last30: Window::default(),
         trend: vec![0.0; TREND_DAYS],
+        shared_with: Vec::new(),
         unpriced: data.unpriced.values().sum(),
         unpriced_models,
         month_cost: 0.0,
@@ -2523,17 +2530,21 @@ fn auto_review_fallback(ts: DateTime<Utc>) -> String {
 /// Session logs of one Codex home. An archived session is often a
 /// byte-for-byte copy of one still in sessions/ — count each relative path
 /// once, sessions/ winning.
-fn codex_session_files(home: &Path) -> Vec<PathBuf> {
+fn codex_session_files(home: &Path, seen: &mut HashSet<PathBuf>) -> Vec<PathBuf> {
     let sessions_root = home.join("sessions");
     let archived_root = home.join("archived_sessions");
     let mut files = Vec::new();
-    recent_jsonl_files(&sessions_root, &mut files);
+    if seen.insert(session_identity(&sessions_root)) {
+        recent_jsonl_files(&sessions_root, &mut files);
+    }
     let live_rel: HashSet<PathBuf> = files
         .iter()
         .filter_map(|f| f.strip_prefix(&sessions_root).ok().map(Path::to_path_buf))
         .collect();
     let mut archived = Vec::new();
-    recent_jsonl_files(&archived_root, &mut archived);
+    if seen.insert(session_identity(&archived_root)) {
+        recent_jsonl_files(&archived_root, &mut archived);
+    }
     files.extend(archived.into_iter().filter(|f| {
         f.strip_prefix(&archived_root)
             .map(|rel| !live_rel.contains(rel))
@@ -2542,9 +2553,9 @@ fn codex_session_files(home: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn codex_scan(home: &Path) -> FileData {
+fn codex_scan(home: &Path, seen: &mut HashSet<PathBuf>) -> FileData {
     let mut all = FileData::default();
-    for file in codex_session_files(home) {
+    for file in codex_session_files(home, seen) {
         if cache_unchanged(&file) {
             merge_data(&mut all, file_days(&file, &mut |_, _| {}));
             continue;
@@ -2565,37 +2576,72 @@ fn codex_scan(home: &Path) -> FileData {
     all
 }
 
-fn codex(extra: FileData) -> (ProviderSpend, FileData, FileData) {
+fn session_identity(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+// Group accounts by shared log roots, never by coincidentally equal totals.
+// An alias of either root joins the group, including transitive aliases.
+fn session_groups(roots: &[[PathBuf; 2]]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, pair) in roots.iter().enumerate() {
+        let mut members = vec![i];
+        groups.retain(|group| {
+            if group.iter().any(|&j| roots[j].iter().any(|root| pair.contains(root))) {
+                members.extend_from_slice(group);
+                false
+            } else {
+                true
+            }
+        });
+        members.sort_unstable();
+        groups.push(members);
+    }
+    groups.sort_by_key(|group| group[0]);
+    groups
+}
+
+fn codex_accounts(extra: FileData) -> (ProviderSpend, Vec<ProviderSpend>, FileData, FileData) {
     let home = std::env::var("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| dirs::home_dir().unwrap_or_default().join(".codex"));
-    let mut all = codex_scan(&home);
-    // Pi sessions that drove a Codex account (passed in from the pi scan).
-    merge_data(&mut all, extra);
-    // Kimi OAuth / Moonshot turns routed through Codex (codex-router logs
-    // them as "kimi-oauth/k3" etc.) bill the Kimi plan, not the ChatGPT
-    // subscription — hand them to the Kimi card.
-    let kimi_routed = split_kimi_routed(&mut all);
-    // step-* slugs mean the session ran against StepFun's Step Plan
-    // endpoint — those dollars belong on the StepFun card.
-    let stepfun_routed = split_models_by(&mut all, is_stepfun_model);
-    (build_spend("codex", "Codex", all), kimi_routed, stepfun_routed)
-}
-
-/// Spend for each discovered extra Codex account, scanned from that
-/// account's own home (each keeps its own sessions/ logs). Kimi- and
-/// StepFun-routed rows split out the same way the default account's do.
-fn codex_extra_accounts() -> (Vec<ProviderSpend>, FileData, FileData) {
+    let mut accounts = vec![providers::codex::CodexAccount {
+        id: "codex".into(), name: "Codex".into(), dir: home,
+    }];
+    accounts.extend(providers::codex::discover_extra_accounts());
+    let roots: Vec<_> = accounts.iter().map(|a| {
+        ["sessions", "archived_sessions"].map(|name| session_identity(&a.dir.join(name)))
+    }).collect();
+    let mut seen = HashSet::new();
     let mut spends = Vec::new();
-    let mut kimi_extra = FileData::default();
-    let mut stepfun_extra = FileData::default();
-    for acct in providers::codex::discover_extra_accounts() {
-        let mut data = codex_scan(&acct.dir);
-        merge_data(&mut kimi_extra, split_kimi_routed(&mut data));
-        merge_data(&mut stepfun_extra, split_models_by(&mut data, is_stepfun_model));
-        spends.push(build_spend(acct.id, acct.name, data));
+    let mut kimi = FileData::default();
+    let mut stepfun = FileData::default();
+    let mut pi = Some(extra);
+    for group in session_groups(&roots) {
+        let first = &accounts[group[0]];
+        let mut data = FileData::default();
+        for &i in &group {
+            merge_data(&mut data, codex_scan(&accounts[i].dir, &mut seen));
+        }
+        if let Some(extra) = pi.take() {
+            merge_data(&mut data, extra);
+        }
+        merge_data(&mut kimi, split_kimi_routed(&mut data));
+        merge_data(&mut stepfun, split_models_by(&mut data, is_stepfun_model));
+        let mut spend = build_spend(&first.id, &first.name, data);
+        if group.len() > 1 {
+            spend.name = "Codex (shared)".into();
+            spend.shared_with = group.iter().map(|&i| accounts[i].id.clone()).collect();
+            if let Ok(mut staged) = staged_hours().lock() {
+                for id in &spend.shared_with {
+                    staged.insert(format!("shared:{id}"), HashMap::new());
+                }
+            }
+        }
+        spends.push(spend);
     }
-    (spends, kimi_extra, stepfun_extra)
+    // The default home always forms or leads the first group.
+    (spends.remove(0), spends, kimi, stepfun)
 }
 
 // ---------------------------------------------------------------------------
@@ -3408,13 +3454,7 @@ pub fn collect(cursor_csv: Option<String>) -> Vec<ProviderSpend> {
             })
         });
         let codex_t = s.spawn(|| {
-            spend_step("codex", || {
-                let (sp, mut km, mut sf) = codex(pi_codex);
-                let (extras, km2, sf2) = codex_extra_accounts();
-                merge_data(&mut km, km2);
-                merge_data(&mut sf, sf2);
-                (sp, extras, km, sf)
-            })
+            spend_step("codex", || codex_accounts(pi_codex))
         });
         let oc_t = s.spawn(|| spend_step("opencode", opencode_accounts));
         let hermes_t = s.spawn(|| spend_step("hermes", hermes));
@@ -3517,6 +3557,15 @@ pub fn collect(cursor_csv: Option<String>) -> Vec<ProviderSpend> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_shared_roots_group_aliases_and_keep_separate_homes() {
+        let pair = |live: &str, archive: &str| [PathBuf::from(live), PathBuf::from(archive)];
+        let a = pair("a", "archive-a");
+        let b = pair("b", "archive-b");
+        assert_eq!(session_groups(&[a.clone(), b.clone(), a.clone()]), vec![vec![0, 2], vec![1]]);
+        assert_eq!(session_groups(&[a, b, pair("a", "archive-b")]), vec![vec![0, 1, 2]]);
+    }
 
     fn tokens_sum(d: &FileData) -> f64 {
         d.days.values().map(|v| v.1).sum()
