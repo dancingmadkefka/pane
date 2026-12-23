@@ -49,7 +49,18 @@ data class WidgetConfig(
     val rateSpan: RateSpan = RateSpan.SMART,
     val gridMode: GridMode = GridMode.AUTO,
     val hideEmptyCapacity: Boolean = true,
+    /** Account names the user chose, by provider id. */
+    val nicknames: Map<String, String> = emptyMap(),
 ) {
+    /** What to call this card's account: the nickname, else a short form of the login. */
+    fun accountName(p: Provider): String? = nicknames[p.id] ?: shortAccount(p.account)
+
+    /** A blank [name] goes back to the automatic one. */
+    fun withNickname(id: String, name: String): WidgetConfig {
+        val clean = name.trim().take(MAX_NICKNAME)
+        return copy(nicknames = if (clean.isEmpty()) nicknames - id else nicknames + (id to clean))
+    }
+
     fun layoutFor(id: String): ProviderLayout = providers[id] ?: ProviderLayout()
 
     fun ordered(items: List<DisplayItem>): List<DisplayItem> {
@@ -96,9 +107,12 @@ data class WidgetConfig(
             })
         }
         put("providers", prov)
+        put("nicknames", JSONObject(nicknames))
     }.toString()
 
     companion object {
+        const val MAX_NICKNAME = 16
+
         fun fromJson(raw: String?): WidgetConfig {
             if (raw.isNullOrBlank()) return WidgetConfig()
             return runCatching {
@@ -120,12 +134,14 @@ data class WidgetConfig(
                     )
                     if (layout != ProviderLayout()) providers[id] = layout
                 }
+                val names = o.optJSONObject("nicknames") ?: JSONObject()
                 WidgetConfig(
                     order = order,
                     providers = providers,
                     rateSpan = RateSpan.fromId(if (o.isNull("rateSpan")) null else o.optString("rateSpan", "")),
                     gridMode = GridMode.fromId(if (o.isNull("gridMode")) null else o.optString("gridMode", "")),
                     hideEmptyCapacity = o.optBoolean("hideEmptyCapacity", true),
+                    nicknames = names.keys().asSequence().associateWith { names.optString(it) }.filterValues { it.isNotBlank() },
                 )
             }.getOrElse { WidgetConfig() }
         }

@@ -65,9 +65,21 @@ class EstimateAndLayoutTest {
             rateSpan = RateSpan.H24,
             gridMode = GridMode.TWO,
             hideEmptyCapacity = false,
+            nicknames = mapOf("codex@2" to "Alex"),
         )
         val round = WidgetConfig.fromJson(cfg.toJson())
         assertEquals(cfg, round)
+    }
+
+    @Test fun nicknameReplacesTheAutomaticName() {
+        val p = Provider("codex", "codex", "Codex", "smith.alex10", null, "ok", false, emptyList())
+        val named = WidgetConfig().withNickname("codex", "  Alex ")
+        assertEquals("smith", WidgetConfig().accountName(p))
+        assertEquals("Alex", named.accountName(p))
+        assertEquals("smith", named.accountName(p.copy(id = "codex@2")))
+        assertEquals("smith", named.withNickname("codex", " ").accountName(p))
+        // Settings saved before nicknames existed still load.
+        assertEquals(WidgetConfig(), WidgetConfig.fromJson("""{"order":[]}"""))
     }
 
     @Test fun widgetConfigOrdersHidesAndMovesProviders() {

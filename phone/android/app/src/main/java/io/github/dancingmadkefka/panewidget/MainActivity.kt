@@ -1,6 +1,7 @@
 package io.github.dancingmadkefka.panewidget
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.res.ColorStateList
@@ -11,6 +12,7 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
@@ -348,7 +350,7 @@ class MainActivity : Activity() {
             }
         })
         providersCard.addView(label(11.5f, pal.muted).apply {
-            text = "Reorder, hide, or reshape each card. Last chip cycles width (Auto / Wide / Half) when using 2 columns."
+            text = "Tap a name to change it. Reorder, hide, or reshape each card. Last chip cycles width (Auto / Wide / Half) when using 2 columns."
         }, spaced(4))
 
         if (all.isEmpty()) {
@@ -371,13 +373,15 @@ class MainActivity : Activity() {
             // Title + summary + reorder buttons.
             val titleText = buildString {
                 append(p.name)
-                shortAccount(p.account)?.let { append(" · $it") } ?: item.number?.let { append(" $it") }
+                cfg.accountName(p)?.let { append(" · $it") } ?: item.number?.let { append(" $it") }
             }
             val top = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 val info = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
+                    contentDescription = "Rename $titleText"
+                    setOnClickListener { editNickname(p, cfg) }
                     addView(label(13f, if (layout.detail == CardDetail.HIDDEN) pal.muted else pal.foreground, bold = true).apply {
                         text = titleText
                         maxLines = 1
@@ -431,6 +435,31 @@ class MainActivity : Activity() {
             row.addView(controls, spaced(7))
             providersCard.addView(row, spaced(7))
         }
+    }
+
+    private fun editNickname(p: Provider, cfg: WidgetConfig) {
+        val theme = if (isNightMode()) android.R.style.Theme_DeviceDefault_Dialog_Alert
+            else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        val builder = AlertDialog.Builder(this, theme)
+        val input = EditText(builder.context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            filters = arrayOf(InputFilter.LengthFilter(WidgetConfig.MAX_NICKNAME))
+            hint = shortAccount(p.account) ?: "Name"
+            setText(cfg.nicknames[p.id].orEmpty())
+            setSelection(text.length)
+        }
+        val frame = FrameLayout(builder.context).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+        }
+        builder.setTitle("Name for ${p.name}")
+            .setMessage("Shown next to the provider. Leave empty for the automatic name.")
+            .setView(frame)
+            .setPositiveButton(R.string.save) { _, _ ->
+                updateConfig { it.withNickname(p.id, input.text.toString()) }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun saveConnection() {

@@ -507,7 +507,7 @@ private class Panel(
         val title = p.name.uppercase()
         val needName = nameT.measureText(title) / d
 
-        val acctStr = shortAccount(p.account)
+        val acctStr = cfg.accountName(p)
         val suffix = buildString {
             if (acctStr != null) append(" · $acctStr")
             else if (item.number != null) append(" ${item.number}")
@@ -686,7 +686,7 @@ private class Panel(
         val l = headlineProgress(p)
         val nameStr = buildString {
             append(p.name.uppercase())
-            shortAccount(p.account)?.let { append(" · $it") } ?: item.number?.let { append(" $it") }
+            cfg.accountName(p)?.let { append(" · $it") } ?: item.number?.let { append(" $it") }
         }
         val nameT = text(10.5f, BOLD, if (p.status != "ok") pal.warning else pal.foreground).apply { letterSpacing = 0.04f }
 

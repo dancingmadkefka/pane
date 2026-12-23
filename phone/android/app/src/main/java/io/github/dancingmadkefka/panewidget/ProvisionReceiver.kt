@@ -8,10 +8,21 @@ import android.util.Log
 /**
  * Sets the connection from a computer instead of typing it on the phone. Extras: "urls" (same
  * format as the app's address field) and "token"; an extra that is left out keeps its saved
- * value. Guarded by the DUMP permission, so only adb shell can send it. The token is never logged.
+ * value. "nickname" ("codex=alex") names a card's account. Guarded by the DUMP permission, so only adb shell can send it. The token is never logged.
  */
 class ProvisionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        intent.getStringExtra("nickname")?.let { input ->
+            val id = input.substringBefore('=').trim()
+            if ('=' !in input || id.isEmpty()) {
+                report(Log.WARN, "rejected: nickname must look like codex=alex")
+                return
+            }
+            UsageRepo.saveWidgetConfig(context, UsageRepo.widgetConfig(context).withNickname(id, input.substringAfter('=')))
+            PaneWidget.redrawAll(context)
+            report(Log.INFO, "saved name for $id")
+            if (!intent.hasExtra("urls") && !intent.hasExtra("token")) return
+        }
         val saved = UsageRepo.connection(context)
         val urls = intent.getStringExtra("urls")?.let { input ->
             val parsed = parseUrlList(input)
