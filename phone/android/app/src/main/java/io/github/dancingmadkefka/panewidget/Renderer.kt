@@ -391,7 +391,7 @@ private class Panel(
         val st = text(11f, MEDIUM, if (failed) pal.warning else pal.muted)
         val gx = w - PAD - 12
         if (state.configured) drawRefresh(cv, gx, ly)
-        val maxText = (gx - 20f) - (leftEnd + 8f)
+        val maxText = gx - 23f - leftEnd
         if (maxText > 24f) {
             val shown = TextUtils.ellipsize(label, st, maxText * d, TextUtils.TruncateAt.END).toString()
             val tw = st.measureText(shown) / d
@@ -727,9 +727,9 @@ private class Panel(
                 }
             }
         } else {
-            // Compact 2-row chip for half-width cards.
-            val topY = y + 14.5f
-            drawIcon(cv, p.family, x + 9.5f, y + 5.5f, 12f, iconColor(p.family))
+            // Compact 2-row chip for half-width cards; one centred row without a meter.
+            val topY = if (p.status == "ok" && l != null) y + 14.5f else y + h / 2 + 3.6f
+            drawIcon(cv, p.family, x + 9.5f, topY - 9f, 12f, iconColor(p.family))
             if (p.status != "ok") {
                 val st = text(10.5f, SEMIBOLD, pal.warning)
                 val msg = statusLabel(p.status)
@@ -764,9 +764,13 @@ private class Panel(
     private fun drawTextLine(cv: Canvas, label: String, l: TextLine, x: Float, y: Float, w: Float, full: Boolean) {
         val base = y + if (full) 14.5f else 12.5f
         val vt = text(if (full) 11.5f else 11f, SEMIBOLD, if (l.value == "Inactive") pal.muted else pal.foreground)
-        val vw = min(vt.measureText(l.value) / d, w * 0.62f)
-        drawText(cv, l.value, x + w - vw, base, vt, vw + 0.5f)
-        drawText(cv, label, x, base, text(if (full) 11.5f else 11f, MEDIUM, pal.secondary), w - vw - 8f)
+        val lt = text(if (full) 11.5f else 11f, MEDIUM, pal.secondary)
+        // Too tight for both: drop "· 3.57B tokens" rather than cut off label and value.
+        val fits = (lt.measureText(label) + vt.measureText(l.value)) / d + 8f <= w
+        val value = if (fits) l.value else l.value.substringBefore(" · ")
+        val vw = min(vt.measureText(value) / d, w * 0.62f)
+        drawText(cv, value, x + w - vw, base, vt, vw + 0.5f)
+        drawText(cv, label, x, base, lt, w - vw - 8f)
     }
 
     private fun drawBar(

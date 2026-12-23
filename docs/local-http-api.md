@@ -63,8 +63,8 @@ measured from its own recent readings:
 ```
 
 - Keys are `6h`, `24h`, `3d` and `smart`, Pane's own pick; its `span` says what
-  it picked. Windows of six hours or less only have `smart`, measured over the
-  last hour (`1h`).
+  it picked. In windows of six hours or less every key holds the last hour
+  (`"span": "1h"`).
 - A key is missing until Pane has history for at least half of that span.
   `hours` is the time actually covered.
 - `idle` means usage moved by less than 0.25% over the span.

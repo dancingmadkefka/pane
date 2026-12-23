@@ -157,9 +157,10 @@ fn burns(samples: &[Sample], end: &Sample, period_ms: Option<i64>) -> Burns {
     let mut out = Burns::new();
     let Some(resets_at) = end.r else { return out };
     if period_ms.is_some_and(|p| p <= SHORT_WINDOW_MS) {
-        // Longer spans say nothing about a five-hour window.
+        // Longer spans don't fit in a five-hour window, so every setting
+        // gets the last hour.
         if let Some(b) = measure(samples, end, period_ms, "1h", HOUR_MS, true) {
-            out.insert("smart".into(), b);
+            out.extend(["smart", "6h", "24h", "3d"].map(|k| (k.to_string(), b.clone())));
         }
         return out;
     }
@@ -378,8 +379,8 @@ mod tests {
         // Quiet for two hours, then 20% in the last hour.
         let h = series(-3.0, 2.0, |t| if t < -1.0 { 10.0 } else { 30.0 + t * 20.0 });
         let b = burns(&h, h.last().unwrap(), FIVE_H);
-        assert_eq!(b.keys().collect::<Vec<_>>(), ["smart"]);
-        assert_eq!(b["smart"].span, "1h");
+        assert_eq!(b.len(), 4);
+        assert!(b.values().all(|x| x.span == "1h"), "{b:?}");
         assert!((b["smart"].percent_per_hour - 20.0).abs() < 0.1);
         // Ten minutes into a new window there is nothing to go on yet.
         let mut fresh = series(-1.0, -0.2, |_| 50.0);
