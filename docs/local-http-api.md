@@ -49,6 +49,27 @@ Wire format (compatible with the macOS OpenUsage API):
 }]
 ```
 
+### Burn rates
+
+A progress line with a known reset time can carry `burnRates`, the pace Pane
+measured from its own recent readings:
+
+```json
+"burnRates": {
+  "smart": { "span": "24h", "percentPerHour": 0.52, "hours": 23.9, "idle": false },
+  "6h":    { "span": "6h",  "percentPerHour": 0.31, "hours": 6.0,  "idle": false },
+  "24h":   { "span": "24h", "percentPerHour": 0.52, "hours": 23.9, "idle": false }
+}
+```
+
+- Keys are `6h`, `24h`, `3d` and `smart`, Pane's own pick; its `span` says what
+  it picked. Windows of six hours or less only have `smart`, measured over the
+  last hour (`1h`).
+- A key is missing until Pane has history for at least half of that span.
+  `hours` is the time actually covered.
+- `idle` means usage moved by less than 0.25% over the span.
+- On a restored (`stale`) entry the rates end at the last live reading.
+
 ## Security posture
 
 - **Loopback only.** Binds `127.0.0.1` — nothing on your network can

@@ -81,6 +81,15 @@ interface Metric {
   period_ms: number | null;
   /** Set when resets_at is an expiry — the value is lost, not renewed. */
   expires?: boolean;
+  /** Recent burn rates keyed by PaceSpan (pace.rs); absent until measured. */
+  burn?: Partial<Record<PaceSpan, Burn>>;
+}
+
+interface Burn {
+  span: "1h" | "6h" | "24h" | "3d";
+  percentPerHour: number;
+  hours: number;
+  idle: boolean;
 }
 
 /// One banked reset credit inside a "resets" row's detail JSON. `id` is
@@ -200,12 +209,15 @@ interface Layout {
 /** Default port of the opt-in network share (lanshare.rs DEFAULT_PORT). */
 const LAN_SHARE_DEFAULT_PORT = 6737;
 
+type PaceSpan = "smart" | "6h" | "24h" | "3d" | "window";
+
 interface Config {
   refreshMinutes: number;
   disabled: string[];
   pinned: { provider: string; label: string } | null;
   trayProviders: string[];
   pacingAlways: boolean;
+  paceSpan: PaceSpan;
   notifyAlmostOut: boolean;
   notifyCuttingClose: boolean;
   notifyWillRunOut: boolean;
@@ -242,6 +254,7 @@ const FRONTEND_CONFIG_KEYS = [
   "pinned",
   "trayProviders",
   "pacingAlways",
+  "paceSpan",
   "notifyAlmostOut",
   "notifyCuttingClose",
   "notifyWillRunOut",
@@ -439,6 +452,7 @@ let config: Config = {
   pinned: null,
   trayProviders: [],
   pacingAlways: false,
+  paceSpan: "smart",
   notifyAlmostOut: false,
   notifyCuttingClose: false,
   notifyWillRunOut: false,
@@ -1057,45 +1071,86 @@ interface Pace {
   tick: number | null;
 }
 
+const HOUR_MS = 3_600_000;
+
+function updatePaceSpanNote(): void {
+  const el = document.querySelector<HTMLElement>("#pace-span-note");
+  if (el) el.textContent = t(`settings.paceNote.${config.paceSpan}`);
+}
+
+/** Projects a meter to its reset: from the recent burn rate the Settings
+ *  span selects, or from the average since the window began. */
 function computePace(m: Metric): Pace {
   const used = clampPercent(m.used_percent ?? 0);
   const left = 100 - used;
   const none: Pace = { note: "", noteClass: "", title: "", tick: null };
-
   if (left < 0.5) {
     return { note: t("pace.limitReached"), noteClass: "danger", title: t("pace.limitReachedTitle"), tick: null };
   }
-
+  // Without enough pace signal, still flag nearly-gone quota by level.
   const byLevel = (): Pace => {
-    if (left <= 10) return { ...none, title: t("card.pctLeft", { n: Math.round(left) }) };
-    if (used >= 80) return { ...none, title: t("card.pctUsed", { n: Math.round(used) }) };
+    if (used >= 90) return { ...none, noteClass: "danger" };
+    if (used >= 80) return { ...none, noteClass: "warn" };
     return none;
   };
+
   if (!m.resets_at || !m.period_ms) return byLevel();
 
   const now = Date.now();
-  const remainMs = Math.max(0, m.resets_at - now);
+  const resets = m.resets_at;
+  const remainMs = Math.max(0, resets - now);
   const elapsedMs = m.period_ms - remainMs;
   const frac = elapsedMs / m.period_ms;
-  if (frac < 0.05 || elapsedMs < 5 * 60000) return byLevel();
-  // Near-empty windows stay calm: a floored 1% reading right at the
-  // projection gate can land exactly on the limit and flash red (Mac
-  // keeps the same 5% safeguard).
-  if (used < 5) return byLevel();
+  const settled = frac >= 0.05 && elapsedMs >= 5 * 60000;
+  const tick = settled ? clampPercent(frac * 100) : null;
 
-  const projected = used / frac;
-  const tick = clampPercent(frac * 100);
+  // Average since the window began. Near-empty windows stay calm: a
+  // floored 1% reading right at the projection gate can land exactly on
+  // the limit and flash red (Mac keeps the same 5% safeguard).
+  const avgPerMs = settled && used >= 5 ? used / elapsedMs : null;
+  const avgEta = avgPerMs !== null ? left / avgPerMs : Infinity;
+  const avgRunsOut = now + avgEta < resets - 60000;
+
+  const span = config.paceSpan;
+  const burn = span === "window" ? undefined : m.burn?.[span];
+
+  if (burn?.idle && remainMs > 0) {
+    const time = fmtDuration(burn.hours * HOUR_MS);
+    const title = t("pace.idleTitle", { time });
+    if (avgRunsOut) {
+      return {
+        note: t("pace.idleAvg", { time, avg: fmtDuration(avgEta) }),
+        noteClass: "calm",
+        title: `${title} ${t("pace.idleAvgTitle", { avg: fmtDuration(avgEta) })}`,
+        tick,
+      };
+    }
+    return {
+      note: config.pacingAlways ? t("pace.idle", { time }) : "",
+      noteClass: "",
+      title,
+      tick: config.pacingAlways ? tick : null,
+    };
+  }
+
+  const perMs = burn && remainMs > 0 ? burn.percentPerHour / HOUR_MS : avgPerMs;
+  if (perMs === null) return { ...byLevel(), tick };
+
+  const basis = burn ? t("pace.basis", { span: burn.span }) : t("pace.basisAvg");
+  const projected = used + perMs * remainMs;
 
   if (projected >= 100) {
-    const over = Math.round(projected - 100);
-    const runOutAt = now + (left * elapsedMs) / used;
-    if (runOutAt < m.resets_at - 60000) {
+    const eta = left / perMs;
+    if (now + eta < resets - 60000) {
       const when = config.resetExact
-        ? t("pace.limitAt", { when: fmtExact(runOutAt) })
-        : t("pace.limitIn", { time: fmtDuration(runOutAt - now) });
-      return { note: `🔥 ${when}`, noteClass: "danger", title: t("pace.overReset", { n: over }), tick };
+        ? t("pace.limitAt", { when: fmtExact(now + eta) })
+        : t("pace.limitIn", { time: fmtDuration(eta) });
+      // Say so when the selected span has no history yet.
+      const avg = !burn && span !== "window" ? ` ${t("pace.avgTag")}` : "";
+      const over = t("pace.overReset", { n: Math.round(projected - 100) });
+      return { note: `🔥 ${when}${avg}`, noteClass: "danger", title: `${over} ${basis}`, tick };
     }
-    return { note: "🔥", noteClass: "danger", title: t("pace.fullReset"), tick };
+    return { note: "🔥", noteClass: "danger", title: `${t("pace.fullReset")} ${basis}`, tick };
   }
 
   const spare = Math.max(1, Math.round(100 - projected));
@@ -1103,14 +1158,14 @@ function computePace(m: Metric): Pace {
     return {
       note: t("pace.spare", { n: spare }),
       noteClass: "warn",
-      title: t("pace.usedReset", { n: Math.round(projected) }),
+      title: `${t("pace.usedReset", { n: Math.round(projected) })} ${basis}`,
       tick,
     };
   }
   return {
     note: config.pacingAlways ? t("pace.leftReset", { n: spare }) : "",
     noteClass: "",
-    title: t("pace.leftReset", { n: spare }),
+    title: `${t("pace.leftReset", { n: spare })} ${basis}`,
     tick: config.pacingAlways ? tick : null,
   };
 }
@@ -4971,6 +5026,7 @@ function applyLocale(): void {
   config.locale = normalizeLocalePref(config.locale);
   setActiveLocale(resolveLocale(config.locale));
   applyStaticI18n();
+  updatePaceSpanNote();
   for (const manager of siteKeyManagers) manager.render();
   applyAppearance();
   const status = document.querySelector("#status");
@@ -5157,6 +5213,16 @@ async function initSettings(): Promise<void> {
     void patchConfig({ pacingAlways: pacing.checked }).then(renderAll);
   });
 
+  const paceSpan = document.querySelector<HTMLSelectElement>("#pace-span")!;
+  paceSpan.value = config.paceSpan;
+  paceSpan.addEventListener("change", () => {
+    void patchConfig({ paceSpan: paceSpan.value as PaceSpan }).then(() => {
+      updatePaceSpanNote();
+      renderAll();
+    });
+  });
+  updatePaceSpanNote();
+
   const timeFormat = document.querySelector<HTMLSelectElement>("#timeformat")!;
   timeFormat.value = config.timeFormat;
   timeFormat.addEventListener("change", () => {
@@ -5312,6 +5378,7 @@ async function resetAllSettings(): Promise<void> {
     pinned: null,
     trayProviders: [],
     pacingAlways: true,
+    paceSpan: "smart",
     notifyAlmostOut: true,
     notifyCuttingClose: true,
     notifyWillRunOut: true,
@@ -5362,6 +5429,8 @@ function syncSettingsControls(): void {
   };
   setNum("#interval", String(config.refreshMinutes));
   setCheck("#pacing", config.pacingAlways);
+  setSelect("#pace-span", config.paceSpan);
+  updatePaceSpanNote();
   setSelect("#timeformat", config.timeFormat);
   setSelect("#locale", config.locale);
   setSelect(

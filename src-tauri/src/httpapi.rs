@@ -85,6 +85,9 @@ pub(crate) fn provider_json(s: &Snapshot, fetched_at: &str) -> Value {
                 if m.expires {
                     line["expires"] = json!(true);
                 }
+                if !m.burn.is_empty() {
+                    line["burnRates"] = json!(m.burn);
+                }
                 if s.id.starts_with("sub2api@") {
                     line["value"] = json!(m.value);
                     line["subtitle"] = json!(m.detail);

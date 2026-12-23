@@ -131,6 +131,17 @@
             <label class="toggle"><input id="pacing" type="checkbox" /> <span data-i18n="settings.pacing">Always show pacing</span></label>
           </div>
           <div class="setting-row">
+            <label for="pace-span" data-i18n="settings.paceSpan">Forecast from</label>
+            <select id="pace-span">
+              <option value="smart" data-i18n="settings.paceSmart">Smart</option>
+              <option value="6h" data-i18n="settings.pace6h">Last 6 hours</option>
+              <option value="24h" data-i18n="settings.pace24h">Last 24 hours</option>
+              <option value="3d" data-i18n="settings.pace3d">Last 3 days</option>
+              <option value="window" data-i18n="settings.paceWindow">Whole window</option>
+            </select>
+          </div>
+          <p id="pace-span-note"></p>
+          <div class="setting-row">
             <label for="pinned" data-i18n="settings.trayShows">Tray icon shows</label>
             <select id="pinned"></select>
           </div>

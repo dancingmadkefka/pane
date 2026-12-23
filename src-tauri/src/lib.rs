@@ -3,6 +3,7 @@ mod capacity;
 mod httpapi;
 mod i18n;
 mod lanshare;
+mod pace;
 mod pricing;
 mod providers;
 mod spend;
@@ -113,6 +114,7 @@ fn config_with_defaults(mut cfg: Value) -> Value {
     obj.entry("pinned").or_insert(Value::Null);
     obj.entry("trayProviders").or_insert(json!([]));
     obj.entry("pacingAlways").or_insert(json!(true));
+    obj.entry("paceSpan").or_insert(json!("smart"));
     obj.entry("notifyAlmostOut").or_insert(json!(true));
     obj.entry("notifyCuttingClose").or_insert(json!(true));
     obj.entry("notifyWillRunOut").or_insert(json!(true));
@@ -180,6 +182,7 @@ const CONFIG_KEYS: &[&str] = &[
     "pinned",
     "trayProviders",
     "pacingAlways",
+    "paceSpan",
     "notifyAlmostOut",
     "notifyCuttingClose",
     "notifyWillRunOut",
@@ -220,6 +223,9 @@ fn apply_config_patch(cfg: &mut Value, patch: &Value) {
                 if k == "locale" {
                     let ok = matches!(v.as_str(), Some("auto" | "en" | "zh" | "ru"));
                     target.insert(k.clone(), if ok { v.clone() } else { json!("auto") });
+                } else if k == "paceSpan" {
+                    let ok = matches!(v.as_str(), Some("smart" | "6h" | "24h" | "3d" | "window"));
+                    target.insert(k.clone(), if ok { v.clone() } else { json!("smart") });
                 } else if k == "lanShare" {
                     target.insert(k.clone(), lanshare::sanitize(v));
                 } else {
@@ -2439,10 +2445,13 @@ async fn collect_usage(
             };
             // Restored/stale snapshots can already carry an older row.
             snap.metrics.retain(|m| m.label != "Weekly capacity");
-            if let Some(m) = capacity::metric(&entry) {
-                snap.metrics.push(m);
+            if spend::has_own_logs(&snap.id) {
+                if let Some(m) = capacity::metric(&entry) {
+                    snap.metrics.push(m);
+                }
             }
         }
+        pace::annotate(&mut all, now_ms);
     }
     httpapi::publish(&all);
     // Anonymous daily-rollup telemetry — always on, no in-app switch.
@@ -2617,6 +2626,7 @@ fn cached_usage() -> Vec<providers::Snapshot> {
         .collect();
     fold_moonshot_into_kimi(&mut out);
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    pace::annotate(&mut out, now_ms);
     httpapi::publish_restored_sub2api(&out);
     out
 }
@@ -3623,6 +3633,7 @@ pub fn run() {
                 // The frontend requests its first pass at startup. Give it a
                 // head start, but keep the hidden poller independent of JS.
                 let mut delay = Duration::from_secs(10);
+                let mut last_spend: Option<Instant> = None;
                 loop {
                     tokio::time::sleep(delay).await;
                     let mut last_pass = fetch_gate().lock().await;
@@ -3644,6 +3655,14 @@ pub fn run() {
                         // The visible dashboard refresh also updates spend.
                         delay = Duration::from_secs(10);
                         continue;
+                    }
+                    // Weekly capacity needs the local log scan, which the
+                    // suspended webview can't request.
+                    if last_spend.is_none_or(|at| at.elapsed() >= Duration::from_secs(30 * 60)) {
+                        last_spend = Some(Instant::now());
+                        drop(tauri::async_runtime::spawn_blocking(|| {
+                            let _ = spend::collect(None);
+                        }));
                     }
                     let _ = collect_usage(poll_handle.clone(), None).await;
                     *last_pass = Some(Instant::now());

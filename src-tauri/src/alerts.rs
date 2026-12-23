@@ -122,6 +122,8 @@ pub fn evaluate(snapshots: &[Snapshot], cfg: &Value) -> Vec<Alert> {
     let want_close = want("notifyCuttingClose");
     let want_runout = want("notifyWillRunOut");
     let want_reset = want("notifyReset");
+    let pace_span = cfg.get("paceSpan").and_then(Value::as_str).unwrap_or("smart");
+    let now_ms = chrono::Utc::now().timestamp_millis();
     if !(want_almost || want_close || want_runout || want_reset) {
         return Vec::new();
     }
@@ -188,8 +190,13 @@ pub fn evaluate(snapshots: &[Snapshot], cfg: &Value) -> Vec<Alert> {
             let left = (100.0 - used.clamp(0.0, 100.0)).max(0.0);
             let (v, spare) = verdict(used, metric.resets_at, metric.period_ms);
             let almost_now = left < 10.0;
-            let close_now = v == Verdict::Close;
-            let run_out_now = v == Verdict::RunOut;
+            // The window average keeps projecting a burst that is already
+            // over. Hold a pace alert back while the recent rate says the
+            // quota lasts; it can still fire if usage picks up again.
+            let recent = crate::pace::projected_at_reset(metric, pace_span, now_ms);
+            let lasts = |limit: f64| left >= 0.5 && recent.is_some_and(|end| end < limit);
+            let close_now = v == Verdict::Close && (entry.close || !lasts(90.0));
+            let run_out_now = v == Verdict::RunOut && (entry.run_out || !lasts(100.0));
             let baseline = !entry.seen;
             entry.seen = true;
 
@@ -392,6 +399,36 @@ mod tests {
         assert!(evaluate(&[make(95.0, false)], &cfg).is_empty());
         assert!(evaluate(&[make(50.0, false)], &cfg).is_empty());
         assert_eq!(evaluate(&[make(95.0, false)], &cfg).len(), 1);
+        forget_snapshot(id);
+    }
+
+    #[test]
+    fn pace_alert_waits_while_recent_usage_is_quiet() {
+        let id = "codex@quiet-burst";
+        let cfg = serde_json::json!({"notifyWillRunOut": true, "paceSpan": "smart", "locale": "en"});
+        let period = 7 * 86_400_000_i64;
+        let resets = chrono::Utc::now().timestamp_millis() + period * 3 / 4;
+        let make = |used, rate: f64| {
+            let mut m = crate::providers::Metric::progress("Weekly", used, None)
+                .with_reset(Some(resets), Some(period));
+            m.burn.insert("smart".into(), crate::pace::Burn {
+                span: "6h".into(), percent_per_hour: rate, hours: 6.0, idle: rate == 0.0,
+            });
+            Snapshot::ok(id, "Codex", None, vec![m])
+        };
+        forget_snapshot(id);
+        assert!(evaluate(&[make(10.0, 0.0)], &cfg).is_empty());
+        // 40% in a quarter of the window averages to 160%, but it is idle now.
+        assert!(evaluate(&[make(40.0, 0.0)], &cfg).is_empty());
+        assert_eq!(evaluate(&[make(41.0, 1.0)], &cfg).len(), 1);
+        // Pausing and resuming doesn't repeat the toast.
+        assert!(evaluate(&[make(41.0, 0.0)], &cfg).is_empty());
+        assert!(evaluate(&[make(42.0, 1.0)], &cfg).is_empty());
+        // The classic setting ignores recent rates.
+        forget_snapshot(id);
+        let classic = serde_json::json!({"notifyWillRunOut": true, "paceSpan": "window", "locale": "en"});
+        assert!(evaluate(&[make(10.0, 0.0)], &classic).is_empty());
+        assert_eq!(evaluate(&[make(40.0, 0.0)], &classic).len(), 1);
         forget_snapshot(id);
     }
 

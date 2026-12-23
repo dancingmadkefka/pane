@@ -45,6 +45,9 @@ pub struct Metric {
     /// caches and snapshots decode unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub expires: bool,
+    /// Recent burn rates, filled in after each fetch (see pace.rs).
+    #[serde(default, skip_serializing_if = "crate::pace::Burns::is_empty")]
+    pub burn: crate::pace::Burns,
 }
 
 /// One banked rate-limit reset credit. `id` is present when Pane can redeem
@@ -68,6 +71,7 @@ impl Metric {
             resets_at: None,
             period_ms: None,
             expires: false,
+            burn: Default::default(),
         }
     }
 
@@ -82,6 +86,7 @@ impl Metric {
             resets_at: None,
             period_ms: None,
             expires: false,
+            burn: Default::default(),
         }
     }
 
@@ -107,6 +112,7 @@ impl Metric {
                 .and_then(|c| c.iter().filter_map(|credit| credit.expires_at).min()),
             period_ms: None,
             expires: false,
+            burn: Default::default(),
         }
     }
 

@@ -21,6 +21,16 @@ The auto-updater is disabled, so a stock release can't replace a build that has 
 
 The 426 × 652 tray uses `src/rack.css` on top of the base styles. The navigation rail shows provider icons in card order and numbers repeated accounts. Click a percentage to switch the bars and pace markers between used and remaining. Click a reset time to switch between the exact time and a countdown. The spend chart cycles between cost, tokens and cost per million tokens.
 
+## Forecasts
+
+Upstream projects from the average since the last reset, so one busy evening can predict an empty quota for days. This fork keeps five days of readings in `%APPDATA%\Pane\usage_history.json` and measures the pace over the last 6 hours, 24 hours and 3 days (`src-tauri/src/pace.rs`). **Settings → Forecast from** picks one, or the old average.
+
+**Smart**, the default, uses 3 days, 24 hours or 6 hours depending on how far off the reset is. An account with no usage in the last six hours shows as idle. Five-hour windows use the last hour. Usage before a reset still counts towards the pace. Until there is enough history, the average is used and marked `(avg)`.
+
+The "Will Run Out" and "Cutting It Close" notifications wait while the recent pace says the quota will last. The phone widget gets the same rates from the API.
+
+Claude config folders signed in to the same account as `~/.claude` count towards that card's spend and weekly capacity. Local logs are also scanned every 30 minutes while the tray is hidden.
+
 ## Network access and phone widget
 
 **Settings → Share usage on local network** is off by default. When on, Pane serves the same read-only usage JSON on a second port (6737 by default) and requires a bearer token. See [docs/local-http-api.md](docs/local-http-api.md). [`phone/`](phone/README.md) has an Android home-screen widget that reads it.

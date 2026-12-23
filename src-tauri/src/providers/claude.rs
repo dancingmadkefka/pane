@@ -90,6 +90,14 @@ fn identity_from(doc: &Value) -> Option<(String, Option<String>)> {
     Some((uuid.to_string(), label))
 }
 
+/// True when `dir` holds a Claude Code OAuth login. Reads only.
+fn has_oauth_login(dir: &Path) -> bool {
+    super::read_small_text(&dir.join(".credentials.json"), MAX_CRED_BYTES, "credentials")
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .is_some_and(|doc| doc.get("claudeAiOauth").is_some())
+}
+
 /// Extra Claude logins beyond the default config dir: dot-dirs in the home
 /// folder plus dirs under ~/.config that hold a `.credentials.json` with a
 /// claudeAiOauth entry (how a second account is kept via CLAUDE_CONFIG_DIR).
@@ -114,15 +122,7 @@ pub fn discover_extra_accounts() -> Vec<ClaudeAccount> {
         if dir == default {
             continue;
         }
-        let has_oauth = super::read_small_text(
-            &dir.join(".credentials.json"),
-            MAX_CRED_BYTES,
-            "credentials",
-        )
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .is_some_and(|doc| doc.get("claudeAiOauth").is_some());
-        if !has_oauth {
+        if !has_oauth_login(&dir) {
             continue;
         }
         let Some((uuid, label)) = dir_identity(&dir) else { continue };
@@ -142,6 +142,22 @@ pub fn discover_extra_accounts() -> Vec<ClaudeAccount> {
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// Extra config dirs that hold the SAME OAuth account as the default dir
+/// (e.g. `~/.claude-anthropic`). They are skipped by `discover_extra_accounts`
+/// so the account never cards twice, but their `projects/` logs still belong
+/// to the default Claude card's local spend and weekly capacity.
+pub fn discover_same_account_dirs() -> Vec<PathBuf> {
+    let default = default_dir();
+    let Some((default_uuid, _)) = dir_identity(&default) else {
+        return Vec::new();
+    };
+    super::account_scan_roots()
+        .into_iter()
+        .filter(|dir| *dir != default && has_oauth_login(dir))
+        .filter(|dir| dir_identity(dir).is_some_and(|(uuid, _)| uuid == default_uuid))
+        .collect()
 }
 
 /// True when `dir` is a Claude Code config dir with no OAuth login —

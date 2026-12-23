@@ -923,6 +923,16 @@ select:focus-visible {
   color: var(--destructive);
 }
 
+#pace-span-note {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  margin: -4px 0 8px;
+}
+
+.pace-note.calm {
+  color: #5eb9fa;
+}
+
 .detail {
   color: var(--muted-foreground);
   font-size: 11px;

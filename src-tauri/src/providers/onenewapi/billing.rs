@@ -124,6 +124,7 @@ fn expiry_metric(resets_at: i64) -> Metric {
         resets_at: Some(resets_at),
         period_ms: None,
         expires: false,
+        burn: Default::default(),
     }
 }
 

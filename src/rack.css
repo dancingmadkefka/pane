@@ -157,6 +157,7 @@ body.refreshing #status::before { background: var(--chart-blue) }
 }
 :root .metric .left-val.low, :root .pace-note.danger { color: var(--destructive) }
 :root .metric .left-val.warn, :root .pace-note.warn, :root .stale { color: var(--warning) }
+:root .pace-note.calm { color: var(--chart-blue) }
 :root .metric .bar { height: 5px; background: var(--muted) }
 .metric .fill { background: var(--signal); transition: width .2s ease-out }
 .metric .fill.warn { background: #df972e }

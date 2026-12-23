@@ -670,6 +670,17 @@ fn gap_unless_notfound(err: &std::io::Error) {
     }
 }
 
+/// True once a scan has shown that `id` has session logs of its own. Logins
+/// sharing one log folder can't be given a weekly capacity each, and before
+/// the first scan it isn't known which ones share.
+pub fn has_own_logs(id: &str) -> bool {
+    let key = format!("shared:{id}");
+    recent_hours()
+        .lock()
+        .ok()
+        .is_some_and(|g| g.as_ref().is_some_and(|(m, _, _)| !m.contains_key(&key)))
+}
+
 /// (cost, tokens, scan-started-ms, complete) `id` logged in hours whose
 /// hour-start is at or after `since_ms` floored to the hour and before
 /// `until_ms` ceiled to the hour — hourly bucketing can pull in up to
@@ -1946,16 +1957,32 @@ fn split_kimi_routed(all: &mut FileData) -> FileData {
 /// files. That usage is split out and returned separately — it belongs on
 /// the MiniMax card, not Claude's.
 fn claude(extra: FileData) -> (ProviderSpend, FileData, FileData, FileData, FileData) {
-    let root = std::env::var("CLAUDE_CONFIG_DIR")
+    let default_root = std::env::var("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| dirs::home_dir().unwrap_or_default().join(".claude"))
         .join("projects");
 
-    let mut files = Vec::new();
-    recent_jsonl_files(&root, &mut files);
+    // Deduplicate canonical project roots so linked config dirs never count twice.
+    let mut seen_roots = HashSet::new();
+    let mut roots = Vec::new();
+    let mut push_root = |dir: PathBuf| {
+        let key = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if seen_roots.insert(key) {
+            roots.push(dir);
+        }
+    };
+    push_root(default_root);
+    for dir in providers::claude::discover_same_account_dirs() {
+        push_root(dir.join("projects"));
+    }
+
     let mut all = FileData::default();
-    for file in files {
-        merge_data(&mut all, claude_file(&file));
+    for root in roots {
+        let mut files = Vec::new();
+        recent_jsonl_files(&root, &mut files);
+        for file in files {
+            merge_data(&mut all, claude_file(&file));
+        }
     }
     // Keyless config dirs (API-key sessions against StepFun/MiniMax/…
     // endpoints, e.g. CLAUDE_CONFIG_DIR=~/.claude-step) log the third-party
@@ -5262,6 +5289,7 @@ mod tests {
     fn window_totals_sums_hours_from_the_floored_start() {
         reset_recent_hours();
         assert!(window_totals("claude", 0, i64::MAX).is_none(), "no scan yet → None");
+        assert!(!has_own_logs("claude"), "unknown until a scan ran");
 
         let hour_ms = 3_600_000i64;
         let mut claude = HashMap::new();
@@ -5284,8 +5312,14 @@ mod tests {
         assert_eq!(window_totals("claude", 0, 102 * hour_ms), wt(30.0, 3_000.0));
         assert_eq!(window_totals("claude", 0, 102 * hour_ms + 1), wt(60.0, 6_000.0));
         assert_eq!(window_totals("codex", 101 * hour_ms, i64::MAX), wt(5.0, 500.0));
+        assert!(has_own_logs("codex"));
         // A card nobody logged into sums to zero once a scan ran.
         assert_eq!(window_totals("grok", 0, i64::MAX), wt(0.0, 0.0));
+
+        // Logins sharing a log folder can't be told apart.
+        publish_test_hours(HashMap::from([("shared:codex".to_string(), HashMap::new())]), 999, true);
+        assert!(!has_own_logs("codex"));
+        assert!(window_totals("codex", 0, i64::MAX).is_none());
 
         reset_recent_hours();
     }
