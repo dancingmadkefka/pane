@@ -119,6 +119,14 @@ class PaneWidget : AppWidgetProvider() {
             return res.getDimension(android.R.dimen.system_app_widget_background_radius) / res.displayMetrics.density
         }
 
+        /** Largest placed portrait widget size, for live preview inside the app. */
+        fun currentWidgetSizeDp(ctx: Context): SizeF? {
+            val mgr = AppWidgetManager.getInstance(ctx)
+            val ids = mgr.getAppWidgetIds(ComponentName(ctx, PaneWidget::class.java))
+            if (ids.isEmpty()) return null
+            return ids.map { sizeDp(mgr, it) }.maxByOrNull { it.width * it.height }
+        }
+
         private fun redraw(ctx: Context, mgr: AppWidgetManager, id: Int) {
             val size = sizeDp(mgr, id)
             val state = UsageRepo.load(ctx)
@@ -129,14 +137,14 @@ class PaneWidget : AppWidgetProvider() {
             )
             val views = RemoteViews(ctx.packageName, R.layout.widget).apply {
                 setImageViewBitmap(R.id.panel, bmp)
+                val open = openApp(ctx)
                 if (state.configured) {
+                    setOnClickPendingIntent(R.id.tap_open, open)
                     setOnClickPendingIntent(R.id.tap_refresh, broadcast(ctx, ACTION_REFRESH, 1))
                     setOnClickPendingIntent(R.id.tap_flip, broadcast(ctx, ACTION_FLIP, 2))
                 } else {
-                    // The two tap targets cover the whole widget, so both lead to setup.
-                    val open = openApp(ctx)
                     val label = ctx.getString(R.string.open_to_connect)
-                    for (target in intArrayOf(R.id.tap_refresh, R.id.tap_flip)) {
+                    for (target in intArrayOf(R.id.tap_open, R.id.tap_refresh, R.id.tap_flip)) {
                         setOnClickPendingIntent(target, open)
                         setContentDescription(target, label)
                     }

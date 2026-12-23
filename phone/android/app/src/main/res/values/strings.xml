@@ -4,6 +4,7 @@
     <string name="widget_name">Pane usage</string>
     <string name="widget_description">Usage limits from the Pane tray on the PC</string>
     <string name="refresh">Refresh</string>
+    <string name="customize">Open Pane to customize</string>
     <string name="flip">Switch between used and remaining</string>
     <string name="open_to_connect">Open Pane to connect</string>
 

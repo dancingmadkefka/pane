@@ -1,7 +1,6 @@
 package io.github.dancingmadkefka.panewidget
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,65 +17,65 @@ class DisplayTest {
     // ---- pace ----------------------------------------------------------
 
     @Test fun limitReached() {
-        val p = pace(line(99.6, 2 * hour), now)
+        val p = estimatePace(line(99.6, 2 * hour), now)
         assertEquals("Limit reached", p.note)
-        assertTrue(p.danger)
+        assertEquals(PaceTone.DANGER, p.tone)
         assertNull(p.tick)
     }
 
     @Test fun projectedOverLimitShowsRunOutTime() {
         // 60% used after 2h of 5h: 30%/h, so the remaining 40% lasts 1h20m.
-        val p = pace(line(60.0, 2 * hour), now)
-        assertEquals("🔥 Limit in 1h 20m", p.note)
-        assertTrue(p.danger)
+        val p = estimatePace(line(60.0, 2 * hour), now)
+        assertEquals("🔥 1h 20m (avg)", p.note)
+        assertEquals(PaceTone.DANGER, p.tone)
         assertEquals(40.0, p.tick!!, 1e-9)
     }
 
     @Test fun projectedJustOverLimitOmitsCountdown() {
         // Projects 100.1%: the limit would arrive within the window's last minute.
-        val p = pace(line(40.05, 2 * hour), now)
+        val p = estimatePace(line(40.05, 2 * hour), now)
         assertEquals("🔥", p.note)
-        assertTrue(p.danger)
+        assertEquals(PaceTone.DANGER, p.tone)
     }
 
     @Test fun closeToLimitShowsSpare() {
         // 38% after 2h of 5h projects 95%.
-        val p = pace(line(38.0, 2 * hour), now)
-        assertEquals("~5% spare", p.note)
-        assertFalse(p.danger)
+        val p = estimatePace(line(38.0, 2 * hour), now)
+        assertEquals("~5% spare (avg)", p.note)
+        assertTrue(p.tone != PaceTone.DANGER)
     }
 
     @Test fun spareNeverRoundsToZero() {
         // Projects 99.8%.
-        assertEquals("~1% spare", pace(line(39.92, 2 * hour), now).note)
+        assertEquals("~1% spare (avg)", estimatePace(line(39.92, 2 * hour), now).note)
     }
 
     @Test fun comfortablePaceSaysNothing() {
-        val p = pace(line(20.0, 2 * hour), now)
+        val p = estimatePace(line(20.0, 2 * hour), now)
         assertEquals("", p.note)
         assertEquals(40.0, p.tick!!, 1e-9)
     }
 
     @Test fun underFivePercentIsCalmButKeepsTick() {
         // 4% after 20m would project far over 100%, but tiny usage is noise.
-        val p = pace(line(4.0, 20 * minute), now)
+        val p = estimatePace(line(4.0, 20 * minute), now)
         assertEquals("", p.note)
-        assertFalse(p.danger)
+        assertTrue(p.tone != PaceTone.DANGER)
         assertTrue(p.tick != null)
     }
 
     @Test fun earlyWindowHasNoTickOrNote() {
         // 4m into a 5h window: under 5 minutes elapsed.
-        val young = pace(line(50.0, 4 * minute), now)
+        val young = estimatePace(line(50.0, 4 * minute), now)
         assertEquals("", young.note)
         assertNull(young.tick)
         // 6h into a 7-day window: over 5 minutes but under 5% of the window.
-        val early = pace(line(50.0, 6 * hour, 7 * 24 * hour), now)
+        val early = estimatePace(line(50.0, 6 * hour, 7 * 24 * hour), now)
         assertNull(early.tick)
     }
 
     @Test fun noWindowInfoMeansNoPace() {
-        val p = pace(Progress("Weekly", 50.0, 100.0, null, null), now)
+        val p = estimatePace(Progress("Weekly", 50.0, 100.0, null, null), now)
         assertEquals("", p.note)
         assertNull(p.tick)
     }

@@ -14,10 +14,15 @@ data class Progress(
     val limit: Double,
     val resetsAt: Long?,
     val periodMs: Long?,
+    /** Recent burn rates measured by Pane, keyed by [RateSpan.id]. */
+    val burnRates: Map<String, Burn> = emptyMap(),
 ) : Line {
     /** Used share of the limit, 0..100. */
     val usedPct: Double get() = if (limit > 0) (used / limit * 100).coerceIn(0.0, 100.0) else 0.0
 }
+
+/** Usage rate over the last [span] ("1h", "6h", "24h", "3d"); [hours] is the history it covers. */
+data class Burn(val span: String, val percentPerHour: Double, val hours: Double, val idle: Boolean)
 
 data class TextLine(override val label: String, val value: String) : Line
 
@@ -41,6 +46,16 @@ private fun JSONObject.optStr(key: String): String? =
 
 private fun parseInstant(s: String?): Long? =
     s?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+
+private fun parseBurnRates(o: JSONObject?): Map<String, Burn> = buildMap {
+    for (key in o?.keys() ?: return@buildMap) {
+        val b = o.optJSONObject(key) ?: continue
+        val rate = b.optDouble("percentPerHour", Double.NaN)
+        val hours = b.optDouble("hours", Double.NaN)
+        if (rate.isNaN() || hours.isNaN()) continue
+        put(key, Burn(b.optStr("span") ?: key, rate, hours, b.optBoolean("idle", false)))
+    }
+}
 
 /**
  * Parses the JSON array served at /v1/usage.
@@ -70,6 +85,7 @@ fun parseUsage(json: String, fetchedAt: Long): Snapshot {
                     limit = l.optDouble("limit", 100.0).let { if (it.isNaN()) 100.0 else it },
                     resetsAt = parseInstant(l.optStr("resetsAt")),
                     periodMs = if (l.isNull("periodDurationMs")) null else l.optLong("periodDurationMs"),
+                    burnRates = parseBurnRates(l.optJSONObject("burnRates")),
                 )
                 "text" -> l.optStr("value")?.let { lines += TextLine(label, it) }
             }

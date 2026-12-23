@@ -16,12 +16,23 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
-        <!-- Same height as the drawn top bar: tap refreshes. -->
-        <FrameLayout
-            android:id="@+id/tap_refresh"
+        <!-- Same height as the drawn top bar: logo opens customize app, rest refreshes. -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="36dp"
-            android:contentDescription="@string/refresh" />
+            android:orientation="horizontal">
+            <FrameLayout
+                android:id="@+id/tap_open"
+                android:layout_width="88dp"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/customize" />
+            <FrameLayout
+                android:id="@+id/tap_refresh"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:contentDescription="@string/refresh" />
+        </LinearLayout>
         <!-- Card area: tap flips used / remaining, as in the tray. -->
         <FrameLayout
             android:id="@+id/tap_flip"

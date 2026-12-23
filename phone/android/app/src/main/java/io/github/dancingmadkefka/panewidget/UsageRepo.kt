@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import java.io.File
 
-/** Connection settings, the last good response and refresh status, kept in app-private storage. */
+/** Connection settings, customization, last snapshot and refresh status. */
 object UsageRepo {
     private const val PREFS = "pane"
     private const val KEY_URLS = "urls"
@@ -14,6 +14,7 @@ object UsageRepo {
     private const val KEY_LAST_ATTEMPT = "lastAttempt"
     private const val KEY_LAST_ERROR = "lastError"
     private const val KEY_SHOW_USED = "showUsed"
+    private const val KEY_WIDGET_CONFIG = "widgetConfig"
 
     data class State(
         val configured: Boolean,
@@ -22,6 +23,7 @@ object UsageRepo {
         val endpoint: String?,
         val lastError: String?,
         val lastAttempt: Long,
+        val config: WidgetConfig = WidgetConfig(),
     ) {
         /** The latest attempt failed after (or without) the snapshot on hand. */
         val failed: Boolean get() = lastError != null && lastAttempt > (snapshot?.fetchedAt ?: 0)
@@ -47,6 +49,13 @@ object UsageRepo {
             .apply()
     }
 
+    fun widgetConfig(ctx: Context): WidgetConfig =
+        WidgetConfig.fromJson(prefs(ctx).getString(KEY_WIDGET_CONFIG, null))
+
+    fun saveWidgetConfig(ctx: Context, config: WidgetConfig) {
+        prefs(ctx).edit().putString(KEY_WIDGET_CONFIG, config.toJson()).apply()
+    }
+
     fun load(ctx: Context): State {
         val p = prefs(ctx)
         val f = cacheFile(ctx)
@@ -59,17 +68,22 @@ object UsageRepo {
             endpoint = p.getString(KEY_ENDPOINT, null),
             lastError = p.getString(KEY_LAST_ERROR, null),
             lastAttempt = p.getLong(KEY_LAST_ATTEMPT, 0),
+            config = widgetConfig(ctx),
         )
     }
 
     fun showUsed(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_SHOW_USED, false)
+
+    fun setShowUsed(ctx: Context, showUsed: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SHOW_USED, showUsed).apply()
+    }
 
     fun toggleShowUsed(ctx: Context) {
         val p = prefs(ctx)
         p.edit().putBoolean(KEY_SHOW_USED, !p.getBoolean(KEY_SHOW_USED, false)).apply()
     }
 
-    /** Fetches once and records the outcome. Blocking; call off the main thread. */
+    /** Fetches once and saves the result or the error. Blocking. */
     fun refresh(ctx: Context) {
         val conn = connection(ctx)
         if (!conn.isConfigured) return

@@ -42,9 +42,10 @@ Either extra can be left out to keep its saved value. The broadcast result shows
 ## Behaviour
 
 - Refreshes every 15 minutes through WorkManager, whenever a network is available. While the phone sleeps (Doze), Android may batch or delay runs.
-- Tap the top bar to refresh. Tap the cards to switch between used and remaining, as clicking a percentage does in the tray.
-- The layout adapts to the widget size: full cards (meter, pace note, reset countdown), compact meter rows, or one row per provider.
-- The pace tick, 🔥 limit warning and "Not started" rule are ported from `computePace` / `renderMetric` in `src/main.ts`. The tick is always shown.
+- Tap the **Pane** logo to open the app, and the rest of the top bar to refresh. Tap the cards to switch between used and remaining, as clicking a percentage does in the tray.
+- The app has a live preview and sets how each provider is drawn: order, **Full** / **Compact** / **Minimal** / **Hide**, and width (**Auto** / **Wide** / **Half**). Providers left on the defaults shrink to compact or minimal cards when the widget is too small.
+- **Forecast from** picks what the 🔥 warnings are based on: the last 6 hours, 24 hours or 3 days, the average since the reset, or **Smart**. Pane on the PC measures these rates and sends them as `burnRates`, so the phone keeps no history. Without a rate the widget uses the average and marks it `(avg)`.
+- The pace tick, 🔥 limit warning and "Not started" rule follow `computePace` / `renderMetric` in `src/main.ts`. The tick is always shown.
 - Errors in the top bar: *Token rejected* (HTTP 401), *Pane unavailable* (502/503), *PC unreachable* (no connection) and *Unexpected response* (the reply was not usage JSON).
 
 ## Building

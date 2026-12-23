@@ -20,38 +20,6 @@ fun displayItems(s: Snapshot): List<DisplayItem> {
     }
 }
 
-/**
- * [note] is the line under the meter, [danger] colours it red, and [tick] is the elapsed share
- * of the window (0..100) for the meter's pace marker, or null when the window is too young.
- */
-class Pace(val note: String, val danger: Boolean, val tick: Double?)
-
-/** Port of computePace in Pane's src/main.ts, except that the tick is always shown. */
-fun pace(l: Progress, now: Long): Pace {
-    val used = l.usedPct
-    val left = 100 - used
-    if (left < 0.5) return Pace("Limit reached", true, null)
-    val resets = l.resetsAt ?: return Pace("", false, null)
-    val period = l.periodMs ?: return Pace("", false, null)
-    val remain = max(0L, resets - now)
-    val elapsed = period - remain
-    val frac = elapsed.toDouble() / period
-    // Projections from the first minutes of a window swing wildly; say nothing until it settles.
-    if (frac < 0.05 || elapsed < 5 * 60_000) return Pace("", false, null)
-    val tick = (frac * 100).coerceIn(0.0, 100.0)
-    if (used < 5) return Pace("", false, tick)
-    val projected = used / frac
-    if (projected >= 100) {
-        val runOut = now + (left * elapsed / used).toLong()
-        // Running out within the last minute of the window is not worth a countdown.
-        return if (runOut < resets - 60_000) Pace("🔥 Limit in ${fmtDuration(runOut - now)}", true, tick)
-        else Pace("🔥", true, tick)
-    }
-    val spare = max(1, (100 - projected).roundToInt())
-    if (projected >= 90) return Pace("~$spare% spare", false, tick)
-    return Pace("", false, tick)
-}
-
 /** Reset countdown; [short] is the compact-row form. Empty when unknown or already past. */
 fun resetText(l: Progress, now: Long, short: Boolean): String {
     val resets = l.resetsAt ?: return ""
@@ -85,6 +53,63 @@ fun fmtDuration(ms: Long): String {
 fun lineLabel(l: Line): String = when (l.label) {
     "TOKENS_LIMIT" -> "Token limit"
     else -> l.label
+}
+
+/** Disambiguates repeated labels within one provider (e.g. Z.ai's two TOKENS_LIMIT meters). */
+fun lineDisplayLabels(lines: List<Line>): List<String> {
+    val base = lines.map { lineLabel(it) }
+    val counts = base.groupingBy { it }.eachCount()
+    val seen = HashMap<String, Int>()
+    return base.map { label ->
+        if ((counts[label] ?: 0) <= 1) label
+        else {
+            val n = (seen[label] ?: 0) + 1
+            seen[label] = n
+            "$label $n"
+        }
+    }
+}
+
+/** True when a Weekly capacity row only says it is still collecting or loading. */
+fun isEmptyCapacity(l: Line): Boolean {
+    if (l !is TextLine) return false
+    if (!l.label.equals("Weekly capacity", ignoreCase = true)) return false
+    val v = l.value.trim().lowercase()
+    return v.isEmpty() || v.startsWith("collecting") || v.startsWith("loading")
+}
+
+/** Filter lines according to user preference (e.g. hiding placeholder Weekly capacity rows). */
+fun filterProviderLines(lines: List<Line>, hideEmptyCapacity: Boolean): List<Line> =
+    if (hideEmptyCapacity) lines.filterNot { isEmptyCapacity(it) } else lines
+
+/** Meter shown on Minimal cards: the fullest one, or the one resetting first when tied. */
+fun headlineProgress(p: Provider): Progress? =
+    p.lines.filterIsInstance<Progress>()
+        .minWithOrNull(compareBy({ -it.usedPct }, { it.resetsAt ?: Long.MAX_VALUE }))
+
+/** Short account tag for narrow card headers ("alex" from "alex.smith10"). */
+fun shortAccount(account: String?): String? {
+    val name = account?.trim().orEmpty()
+    if (name.isEmpty()) return null
+    return name.split('.', '_', '-', '+').first().trimEnd { it.isDigit() }.ifEmpty { name }.take(12)
+}
+
+/** Shortens verbose plan labels so header chips rarely ellipsize on half-width cards. */
+fun shortPlanLabel(plan: String): String = when (plan.trim().lowercase()) {
+    "pay as you go" -> "PAYG"
+    "out of credit" -> "NO CREDIT"
+    "glm coding lite" -> "GLM LITE"
+    "glm coding pro" -> "GLM PRO"
+    "glm coding max" -> "GLM MAX"
+    else -> plan.uppercase()
+}
+
+/** Compact one-line summary for a provider row inside customization settings. */
+fun providerSummary(p: Provider): String {
+    if (p.status != "ok") return statusLabel(p.status)
+    val head = headlineProgress(p)
+    if (head != null) return "${head.usedPct.roundToInt()}% used · ${lineLabel(head)}"
+    return p.lines.filterIsInstance<TextLine>().firstOrNull()?.let { "${lineLabel(it)}: ${it.value}" } ?: "No data"
 }
 
 /** Card message for a provider whose status is not "ok". */
